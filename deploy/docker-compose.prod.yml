@@ -80,8 +80,10 @@ services:
       DATABASE_URL: "postgres://neverpaid:neverpaid_prod_password@postgres:5432/training_db?sslmode=disable"
       NATS_URL: "nats://nats:4222"
     depends_on:
-      - postgres
-      - nats
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_started
     networks:
       - neverpaid-net
 
@@ -99,8 +101,10 @@ services:
       DATABASE_URL: "postgres://neverpaid:neverpaid_prod_password@postgres:5432/progress_db?sslmode=disable"
       NATS_URL: "nats://nats:4222"
     depends_on:
-      - postgres
-      - nats
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_started
     networks:
       - neverpaid-net
 

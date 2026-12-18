@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/neverpaidhealth/backend/pkg/logx"
 	"github.com/neverpaidhealth/backend/pkg/natsx"
 	"github.com/neverpaidhealth/backend/pkg/outbox"
@@ -92,7 +93,16 @@ func main() {
 	dbURL := getEnv("DATABASE_URL", "postgres://neverpaid:neverpaid_dev_password@localhost:5432/training_db?sslmode=disable")
 	natsURL := getEnv("NATS_URL", "nats://localhost:4222")
 
-	pool, err := pgxutil.NewPool(ctx, dbURL)
+	var pool *pgxpool.Pool
+	var err error
+	for attempt := 1; attempt <= 10; attempt++ {
+		pool, err = pgxutil.NewPool(ctx, dbURL)
+		if err == nil && pool != nil {
+			break
+		}
+		logger.Warn("Database not reachable yet, retrying...", "attempt", attempt, "error", err)
+		time.Sleep(2 * time.Second)
+	}
 	if err != nil {
 		logger.Warn("Database not reachable at startup (running in disconnected mode)", "error", err)
 	}
