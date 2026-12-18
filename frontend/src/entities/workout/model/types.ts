@@ -8,6 +8,7 @@ export interface ActiveSet {
   reps: number;
   rpe?: number;
   durationSeconds?: number;
+  distanceKm?: number;
   completed: boolean;
 }
 

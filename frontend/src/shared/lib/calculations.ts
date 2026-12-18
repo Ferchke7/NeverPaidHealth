@@ -273,3 +273,115 @@ export function calculateMacroSplit(
 
   return { proteinG, fatG, carbG };
 }
+
+export interface SimpleSetInput {
+  weight_kg?: number;
+  weightKg?: number;
+  reps?: number;
+  duration_seconds?: number;
+  durationSeconds?: number;
+  distance_km?: number;
+  distanceKm?: number;
+  type?: string;
+  set_type?: string;
+  setType?: string;
+  completed?: boolean;
+}
+
+export interface SimpleExerciseInput {
+  exercise_name?: string;
+  exerciseName?: string;
+  measurement_type?: string;
+  measurementType?: string;
+  sets: SimpleSetInput[];
+}
+
+export interface SimpleWorkoutSummary {
+  completedSets: number;
+  totalReps: number;
+  totalVolumeKg: number;
+  cardioMinutes: number;
+  cardioDistanceKm: number;
+  estimatedCalories: number;
+  workoutCategory: 'strength' | 'cardio' | 'mixed';
+}
+
+const CARDIO_KEYWORDS = [
+  'run', 'treadmill', 'jog', 'sprint', 'cycl', 'bike', 'row', 'swim',
+  'jump rope', 'hiit', 'cardio', 'stair', 'elliptical', 'walk', 'stretch',
+  'mobility', 'yoga', 'box', 'бег', 'вело', 'кардио', 'скакалк', 'плаван',
+  'гребл', 'ходьб', 'растяжк', 'эллипс', 'бокс',
+];
+
+export function isCardioExercise(name?: string, measurementType?: string): boolean {
+  if (measurementType === 'time' || measurementType === 'cardio' || measurementType === 'distance_time') {
+    return true;
+  }
+  if (!name) return false;
+  const lower = name.toLowerCase();
+  return CARDIO_KEYWORDS.some((kw) => lower.includes(kw));
+}
+
+/**
+ * Straightforward, transparent workout math covering both strength and cardio/other workouts.
+ */
+export function calculateSimpleWorkoutSummary(
+  exercises: SimpleExerciseInput[],
+  fallbackDurationSeconds: number = 0
+): SimpleWorkoutSummary {
+  let completedSets = 0;
+  let totalReps = 0;
+  let totalVolumeKg = 0;
+  let cardioSeconds = 0;
+  let cardioDistanceKm = 0;
+  let hasStrength = false;
+  let hasCardio = false;
+
+  for (const ex of exercises) {
+    const cardio = isCardioExercise(
+      ex.exercise_name ?? ex.exerciseName,
+      ex.measurement_type ?? ex.measurementType
+    );
+    for (const s of ex.sets || []) {
+      if (s.completed === false) continue;
+      const setType = s.type || s.set_type || s.setType || 'normal';
+      if (setType === 'warmup') continue;
+
+      const weight = Number(s.weight_kg ?? s.weightKg ?? 0);
+      const reps = Number(s.reps ?? 0);
+      const dur = Number(s.duration_seconds ?? s.durationSeconds ?? 0);
+      const dist = Number(s.distance_km ?? s.distanceKm ?? 0);
+
+      completedSets += 1;
+      if (cardio || dur > 0 || dist > 0) {
+        hasCardio = true;
+        // If user logged minutes in reps field for a cardio exercise, treat it as minutes
+        cardioSeconds += dur > 0 ? dur : (cardio && reps > 0 ? reps * 60 : 0);
+        cardioDistanceKm += dist > 0 ? dist : (cardio && weight > 0 ? weight : 0);
+      } else {
+        hasStrength = true;
+        totalReps += reps;
+        totalVolumeKg += weight * reps;
+      }
+    }
+  }
+
+  const cardioMinutes = Math.round((cardioSeconds / 60) * 10) / 10;
+  const totalMinutes = fallbackDurationSeconds > 0 ? fallbackDurationSeconds / 60 : cardioMinutes + completedSets * 2;
+  const strengthMinutes = Math.max(0, totalMinutes - cardioMinutes);
+  // Simple, transparent calorie estimate: ~5 kcal/min strength + ~9 kcal/min cardio
+  const estimatedCalories = Math.round(strengthMinutes * 5 + cardioMinutes * 9);
+
+  const workoutCategory: 'strength' | 'cardio' | 'mixed' =
+    hasCardio && hasStrength ? 'mixed' : hasCardio ? 'cardio' : 'strength';
+
+  return {
+    completedSets,
+    totalReps,
+    totalVolumeKg: Math.round(totalVolumeKg * 10) / 10,
+    cardioMinutes,
+    cardioDistanceKm: Math.round(cardioDistanceKm * 10) / 10,
+    estimatedCalories,
+    workoutCategory,
+  };
+}

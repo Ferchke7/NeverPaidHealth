@@ -27,8 +27,50 @@ export function normalizeExerciseName(name?: string): string {
     .trim();
 }
 
+const EXERCISE_ALIAS_GROUPS: string[][] = [
+  ['barbellbenchpress', 'benchpress', 'flatbarbellbenchpress', 'жимштангилёжа', 'жимштангилежа', 'жимлежа'],
+  ['inclinebarbellbenchpress', 'inclinebenchpress', 'жимштангинанаклонной'],
+  ['dumbbellbenchpress', 'flatdumbbellbenchpress', 'жимгантелейлёжа', 'жимгантелейлежа'],
+  ['inclinedumbbellpress', 'inclinedumbbellbenchpress', 'жимгантелейнанаклонной'],
+  ['barbelldeadlift', 'deadlift', 'становая', 'становаятага', 'становаяятяга'],
+  ['romaniandeadlift', 'barbellromaniandeadlift', 'румынскаятяга'],
+  ['barbellsquat', 'squat', 'backsquat', 'приседаниясоштангой', 'присед'],
+  ['pullup', 'weightedpullup', 'pullups', 'подтягивания'],
+  ['dip', 'dips', 'weighteddip', 'отжиманиянабрусьях', 'брусья'],
+  ['overheadpress', 'barbellmilitarypress', 'militarypress', 'barbelloverheadpress', 'армейскийжим'],
+  ['cablelatpulldown', 'latpulldown', 'тягаверхнегоблока'],
+  ['cableseatedrow', 'seatedcablerow', 'seatedrow', 'тягагоризонтальногоблока'],
+  ['barbellbentoverrow', 'barbellrow', 'bentoverrow', 'тягаштангивнаклоне'],
+  ['dumbbelllateralraise', 'lateralraise', 'cableonearmlateralraise', 'махивстороны'],
+  ['barbellbicepcurl', 'bicepcurl', 'ezbarcurl', 'подъемнабицепс'],
+  ['dumbbellhammercurl', 'dumbbellalternatinghammercurl', 'hammercurl', 'молотки'],
+  ['tricepropepushdown', 'cabletriceppushdown', 'triceppushdown', 'разгибаниянатрицепс'],
+];
+
+const EXERCISE_ALIAS_MAP: Record<string, string> = (() => {
+  const map: Record<string, string> = {};
+  for (const group of EXERCISE_ALIAS_GROUPS) {
+    const canonical = group[0];
+    for (const alias of group) {
+      map[alias] = canonical;
+    }
+  }
+  return map;
+})();
+
 /**
- * Extracts all historical completed sets for a given exercise from the workout history
+ * Returns a cross-program canonical key so exercise records & PRs persist
+ * seamlessly even when switching between different workout programs.
+ */
+export function canonicalExerciseKey(name?: string): string {
+  const norm = normalizeExerciseName(name);
+  if (!norm) return '';
+  return EXERCISE_ALIAS_MAP[norm] || norm;
+}
+
+/**
+ * Extracts all historical completed sets for a given exercise from the workout history.
+ * Matches across all programs by exercise ID, normalized name, or canonical exercise alias.
  */
 export function extractExerciseHistory(
   workouts: WorkoutHistoryItem[] | undefined,
@@ -37,16 +79,21 @@ export function extractExerciseHistory(
 ): HistoricalSetRecord[] {
   const records: HistoricalSetRecord[] = [];
   const normTargetName = normalizeExerciseName(exerciseName);
+  const canonicalTarget = canonicalExerciseKey(exerciseName);
 
   if (Array.isArray(workouts) && workouts.length > 0) {
     for (const w of workouts) {
       if (!w.exercises || w.status === 'in_progress' || w.status === 'cancelled') continue;
 
       for (const ex of w.exercises) {
-        const idMatches = exerciseId && ex.exercise_id && ex.exercise_id === exerciseId;
-        const nameMatches = normTargetName && normalizeExerciseName(ex.exercise_name) === normTargetName;
+        const idMatches = Boolean(exerciseId && ex.exercise_id && ex.exercise_id === exerciseId);
+        const normExName = normalizeExerciseName(ex.exercise_name);
+        const nameMatches = Boolean(normTargetName && normExName === normTargetName);
+        const canonicalMatches = Boolean(
+          canonicalTarget && canonicalExerciseKey(ex.exercise_name) === canonicalTarget
+        );
 
-        if (idMatches || nameMatches) {
+        if (idMatches || nameMatches || canonicalMatches) {
           if (Array.isArray(ex.sets)) {
             for (const s of ex.sets) {
               // Only consider completed sets with non-zero performance

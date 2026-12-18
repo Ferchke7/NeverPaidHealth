@@ -15,50 +15,116 @@ interface RestTimerState {
   getRemainingSeconds: () => number;
 }
 
-export const useRestTimerStore = create<RestTimerState>((set, get) => ({
-  isActive: false,
-  targetEndTime: null,
-  totalDurationSeconds: 90,
-  lastTickedSecond: null,
+let activeIntervalId: ReturnType<typeof setInterval> | null = null;
 
-  startTimer: (seconds = 90) => {
-    const target = Date.now() + seconds * 1000;
-    set({
-      isActive: true,
-      targetEndTime: target,
-      totalDurationSeconds: seconds,
-      lastTickedSecond: null,
-    });
-  },
+function clearWatcher() {
+  if (activeIntervalId !== null) {
+    clearInterval(activeIntervalId);
+    activeIntervalId = null;
+  }
+}
 
-  stopTimer: () => {
+function requestNotificationPermissionSafely() {
+  if (typeof window === 'undefined' || !('Notification' in window)) return;
+  if (Notification.permission === 'default') {
+    Notification.requestPermission().catch(() => {});
+  }
+}
+
+function fireRestCompleteNotification() {
+  if (typeof window === 'undefined' || !('Notification' in window)) return;
+  if (Notification.permission === 'granted') {
+    try {
+      new Notification('Отдых завершён — duda.uz', {
+        body: 'Пора переходить к следующему подходу!',
+        tag: 'duda-rest-timer',
+        renotify: true,
+      } as NotificationOptions);
+    } catch {
+      // Ignore environments where Notification constructor is restricted
+    }
+  }
+}
+
+export const useRestTimerStore = create<RestTimerState>((set, get) => {
+  const completeTimer = () => {
+    clearWatcher();
+    if (!get().isActive) return;
     set({ isActive: false, targetEndTime: null, lastTickedSecond: null });
-  },
+    playRestCompleteSound();
+    fireRestCompleteNotification();
+  };
 
-  addSeconds: (seconds) => {
-    const state = get();
-    if (!state.isActive || !state.targetEndTime) return;
-    const newTarget = state.targetEndTime + seconds * 1000;
-    set({ targetEndTime: newTarget });
-  },
+  const ensureWatcher = () => {
+    clearWatcher();
+    if (typeof window === 'undefined') return;
+    activeIntervalId = setInterval(() => {
+      const state = get();
+      if (!state.isActive || !state.targetEndTime) {
+        clearWatcher();
+        return;
+      }
+      const diff = Math.ceil((state.targetEndTime - Date.now()) / 1000);
+      if (diff <= 0) {
+        completeTimer();
+      } else if (diff <= 3 && diff >= 1 && state.lastTickedSecond !== diff) {
+        set({ lastTickedSecond: diff });
+        playCountdownTickSound(diff === 1);
+      }
+    }, 500);
+  };
 
-  getRemainingSeconds: () => {
-    const state = get();
-    if (!state.isActive || !state.targetEndTime) return 0;
-    const diff = Math.ceil((state.targetEndTime - Date.now()) / 1000);
+  return {
+    isActive: false,
+    targetEndTime: null,
+    totalDurationSeconds: 90,
+    lastTickedSecond: null,
 
-    if (diff <= 0) {
-      get().stopTimer();
-      playRestCompleteSound();
-      return 0;
-    }
+    startTimer: (seconds = 90) => {
+      const safeSeconds = Math.max(5, Math.round(seconds));
+      const target = Date.now() + safeSeconds * 1000;
+      requestNotificationPermissionSafely();
+      set({
+        isActive: true,
+        targetEndTime: target,
+        totalDurationSeconds: safeSeconds,
+        lastTickedSecond: null,
+      });
+      ensureWatcher();
+    },
 
-    // Play subtle countdown ticks on 3, 2, 1 seconds
-    if (diff <= 3 && diff >= 1 && state.lastTickedSecond !== diff) {
-      set({ lastTickedSecond: diff });
-      playCountdownTickSound(diff === 1);
-    }
+    stopTimer: () => {
+      clearWatcher();
+      set({ isActive: false, targetEndTime: null, lastTickedSecond: null });
+    },
 
-    return diff;
-  },
-}));
+    addSeconds: (seconds) => {
+      const state = get();
+      if (!state.isActive || !state.targetEndTime) return;
+      const newTarget = Math.max(Date.now() + 1000, state.targetEndTime + seconds * 1000);
+      const remaining = Math.ceil((newTarget - Date.now()) / 1000);
+      set({
+        targetEndTime: newTarget,
+        totalDurationSeconds: Math.max(state.totalDurationSeconds, remaining),
+      });
+    },
+
+    getRemainingSeconds: () => {
+      const state = get();
+      if (!state.isActive || !state.targetEndTime) return 0;
+      const diff = Math.ceil((state.targetEndTime - Date.now()) / 1000);
+
+      if (diff <= 0) {
+        completeTimer();
+        return 0;
+      }
+
+      if (diff <= 3 && diff >= 1 && state.lastTickedSecond !== diff) {
+        set({ lastTickedSecond: diff });
+        playCountdownTickSound(diff === 1);
+      }
+
+      return diff;
+    },
+  };
+});

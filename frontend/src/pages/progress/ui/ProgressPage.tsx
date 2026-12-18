@@ -3,29 +3,26 @@ import { useNavigate } from 'react-router-dom';
 import {
   TrendingUp,
   Calendar as CalendarIcon,
-  Shield,
   Scale,
-  PieChart,
   ChevronRight,
   Calculator,
+  Activity,
+  Dumbbell,
+  Trophy,
+  Flame,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../../../shared/api/client.ts';
 import { Input } from '../../../shared/ui/input.tsx';
 import { Tabs } from '../../../shared/ui/tabs.tsx';
-import { ProgressBar } from '../../../shared/ui/progress.tsx';
 import { formatWeight, kgToLb } from '../../../shared/lib/units.ts';
+import { calculateSimpleWorkoutSummary } from '../../../shared/lib/calculations.ts';
 import { useAuthStore } from '../../../entities/user/model/authStore.ts';
 import { Exercise } from '../../../entities/exercise/model/types.ts';
 import { WorkoutHistoryItem } from '../../../entities/workout/model/types.ts';
 import { useTranslation } from '../../../shared/lib/i18n/i18n.ts';
 import { usePageSEO } from '../../../shared/lib/seo/usePageSEO.ts';
-import {
-  ExerciseProgressionChart,
-  MuscleBalanceRadarChart,
-  TonnageVolumeHistoryChart,
-  StrengthStandardsBarChart,
-} from '../../../features/progress-charts/index.ts';
+import { ExerciseProgressionChart } from '../../../features/progress-charts/index.ts';
 
 interface PersonalRecord {
   pr_type: 'heaviest_weight' | 'best_e1rm' | 'max_volume_set' | 'max_reps';
@@ -62,173 +59,148 @@ export const ProgressPage: React.FC = () => {
   usePageSEO({ pageKey: 'progress', canonicalPath: '/progress' });
   const navigate = useNavigate();
   const unitPref = useAuthStore((s) => s.unitPreference);
-  const { t, language } = useTranslation();
-  const [activeTab, setActiveTab] = useState<string>('progression');
+  const { language } = useTranslation();
+  const [activeTab, setActiveTab] = useState<string>('tables');
   const [selectedMuscle, setSelectedMuscle] = useState('all');
   const [selectedExerciseId, setSelectedExerciseId] = useState<string | null>(null);
 
-  // 1RM Calculator state
-  const [calcWeight, setCalcWeight] = useState<number>(100);
-  const [calcReps, setCalcReps] = useState<number>(5);
-  const [calcFormula, setCalcFormula] = useState<'brzycki' | 'epley'>('brzycki');
+  // Simple 1RM Calculator state
+  const [calcWeight, setCalcWeight] = useState<number>(80);
+  const [calcReps, setCalcReps] = useState<number>(8);
 
   const labels = useMemo(() => {
     if (language === 'ru') {
       return {
-        title: 'Прогресс и аналитика',
-        subtitle: 'Динамика силы, персональные рекорды и баланс мышечной нагрузки',
-        tabProgression: 'Прогрессия & PR',
-        tabVolume: 'Баланс & Тоннаж',
-        tabStandards: '1RM & Стандарты',
+        title: 'Прогресс и таблицы',
+        subtitle: 'Главные показатели, журнал тренировок и личные рекорды в компактных таблицах',
+        tabTables: 'Таблицы & PR',
+        tabProgression: 'График & 1RM',
         totalWorkouts: 'Тренировки',
-        totalTonnage: 'Общий тоннаж',
-        personalRecords: 'Личные рекорды',
-        timeUnderLoad: 'Время под нагрузкой',
-        hrs: 'ч',
-        progressionTitle: 'Прогрессия рабочих весов и 1RM',
-        progressionDesc: 'Динамика лучшего веса в подходах по выбранному упражнению.',
-        noHistoryData: 'Пока нет записей по этому упражнению. Завершите тренировку, чтобы построить график.',
-        prHallTitle: 'Личные рекорды (PR)',
-        heaviestWeight: 'Макс. вес',
-        bestE1rm: 'Расчётный 1RM',
-        maxSetVolume: 'Макс. объём сета',
-        maxReps: 'Макс. повторений',
-        repsUnit: 'повт.',
-        muscleVolumeTitle: 'Объём по мышечным группам',
-        muscleVolumeDesc: 'Количество рабочих подходов относительно ориентира гипертрофии (10–20 сетов).',
-        completedSets: 'сетов выполнено',
-        targetSets: 'Цель: 12–16 сетов',
-        statusOptimal: 'Оптимум (MEV–MRV)',
-        statusHigh: 'Высокая нагрузка',
-        statusMaint: 'Поддержка (MV)',
-        statusUntrained: 'Без нагрузки',
-        calcTitle: 'Калькулятор 1RM и рабочих процентов',
-        calcDesc: 'Формула Бжицки для расчёта одноповторного максимума и весов по зонам интенсивности.',
-        weightLifted: 'Вес снаряда',
-        repsCompleted: 'Повторения',
-        estimated1RM: 'Расчётный 1RM',
-        workingMatrix: 'Таблица рабочих весов (% от 1RM)',
-        standardsTitle: 'Силовые стандарты',
-        standardsDesc: 'Сравнение ваших рекордов 1RM с классификацией силовых атлетов.',
-        currentBest: 'Лучший 1RM:',
-        notLogged: 'Нет данных',
-        allMuscles: 'Все мышцы',
+        totalTonnage: 'Тоннаж',
+        cardioTotal: 'Кардио',
+        personalRecords: 'Рекорды (PR)',
+        minUnit: 'мин',
+        recentWorkoutsTitle: 'Последние тренировки',
+        colDate: 'Дата',
+        colWorkout: 'Тренировка',
+        colType: 'Тип',
+        colSets: 'Сеты',
+        colResult: 'Тоннаж / Кардио',
+        colKcal: 'Ккал',
+        typeStrength: 'Силовая',
+        typeCardio: 'Кардио',
+        typeMixed: 'Микс',
+        prTableTitle: 'Таблица личных рекордов (PR)',
+        colExercise: 'Упражнение',
+        colMaxWeight: 'Макс. вес',
+        colBest1RM: '1RM',
+        colMaxReps: 'Макс. повт.',
+        allMuscles: 'Все',
         chest: 'Грудь',
         back: 'Спина',
         legs: 'Ноги',
         shoulders: 'Плечи',
         arms: 'Руки',
         core: 'Пресс',
-        noMuscleRecords: 'Нет записей для выбранной группы мышц.',
+        noWorkouts: 'Пока нет завершённых тренировок.',
+        noRecords: 'Пока нет записей для выбранного фильтра.',
+        progressionTitle: 'Прогрессия по упражнению',
+        noHistoryData: 'Пока нет записей по этому упражнению.',
+        calcTitle: 'Калькулятор 1RM',
+        weightLifted: 'Вес',
+        repsCompleted: 'Повторения',
+        estimated1RM: 'Расчётный 1RM',
         historyCardTitle: 'История тренировок',
-        historyCardDesc: 'Календарь прошлых сессий, повторы и подходы',
-        bodyCardTitle: 'Замеры тела и вес',
-        bodyCardDesc: 'График веса, расчёт ИМТ и обхваты тела',
+        bodyCardTitle: 'Замеры тела',
       };
     }
     if (language === 'uz') {
       return {
-        title: 'Progress va tahlil',
-        subtitle: 'Kuch dinamikasi, shaxsiy rekordlar va yuklama balansi',
-        tabProgression: 'Progressiya & PR',
-        tabVolume: 'Balans & Tonnaj',
-        tabStandards: '1RM & Standartlar',
+        title: 'Progress va jadvallar',
+        subtitle: 'Asosiy ko‘rsatkichlar, mashg‘ulotlar jurnali va shaxsiy rekordlar',
+        tabTables: 'Jadvallar & PR',
+        tabProgression: 'Grafik & 1RM',
         totalWorkouts: 'Mashg‘ulotlar',
-        totalTonnage: 'Umumiy tonnaj',
-        personalRecords: 'Shaxsiy rekordlar',
-        timeUnderLoad: 'Yuklama vaqti',
-        hrs: 'soat',
-        progressionTitle: 'Ishchi vazn va 1RM progressiyasi',
-        progressionDesc: 'Tanlangan mashq bo‘yicha eng yaxshi vazn dinamikasi.',
-        noHistoryData: 'Ushbu mashq bo‘yicha hali ma’lumot yo‘q.',
-        prHallTitle: 'Shaxsiy rekordlar (PR)',
-        heaviestWeight: 'Maks. vazn',
-        bestE1rm: 'Hisoblangan 1RM',
-        maxSetVolume: 'Maks. set hajmi',
-        maxReps: 'Maks. takrorlar',
-        repsUnit: 'marta',
-        muscleVolumeTitle: 'Mushak guruhlari bo‘yicha hajm',
-        muscleVolumeDesc: 'Optimal gipertrofiya me’yori (10–20 set) bo‘yicha bajarilgan setlar.',
-        completedSets: 'set bajarildi',
-        targetSets: 'Maqsad: 12–16 set',
-        statusOptimal: 'Optimal (MEV–MRV)',
-        statusHigh: 'Yuqori yuklama',
-        statusMaint: 'Ushlab turish (MV)',
-        statusUntrained: 'Ishlanmagan',
-        calcTitle: '1RM va ishchi foizlar kalkulyatori',
-        calcDesc: 'Brzycki formulasi bo‘yicha 1RM va ishchi vaznlarni hisoblash.',
-        weightLifted: 'Ko‘tarilgan vazn',
-        repsCompleted: 'Takrorlar soni',
-        estimated1RM: 'Hisoblangan 1RM',
-        workingMatrix: 'Ishchi vaznlar jadvali (% 1RM)',
-        standardsTitle: 'Kuch standartlari',
-        standardsDesc: '1RM rekordlaringizni sport standartlari bilan solishtirish.',
-        currentBest: 'Eng yaxshi 1RM:',
-        notLogged: 'Ma’lumot yo‘q',
+        totalTonnage: 'Tonnaj',
+        cardioTotal: 'Kardio',
+        personalRecords: 'Rekordlar (PR)',
+        minUnit: 'daq',
+        recentWorkoutsTitle: 'So‘nggi mashg‘ulotlar',
+        colDate: 'Sana',
+        colWorkout: 'Mashg‘ulot',
+        colType: 'Tur',
+        colSets: 'Setlar',
+        colResult: 'Tonnaj / Kardio',
+        colKcal: 'Kkal',
+        typeStrength: 'Kuch',
+        typeCardio: 'Kardio',
+        typeMixed: 'Aralash',
+        prTableTitle: 'Shaxsiy rekordlar jadvali (PR)',
+        colExercise: 'Mashq',
+        colMaxWeight: 'Maks. vazn',
+        colBest1RM: '1RM',
+        colMaxReps: 'Maks. takror',
         allMuscles: 'Barchasi',
         chest: 'Ko‘krak',
         back: 'Orqa',
-        legs: 'Oyoqlar',
+        legs: 'Oyoq',
         shoulders: 'Yelka',
-        arms: 'Qo‘llar',
+        arms: 'Qo‘l',
         core: 'Press',
-        noMuscleRecords: 'Tanlangan mushak guruhi bo‘yicha yozuvlar yo‘q.',
+        noWorkouts: 'Hali yakunlangan mashg‘ulotlar yo‘q.',
+        noRecords: 'Tanlangan filtr bo‘yicha rekordlar yo‘q.',
+        progressionTitle: 'Mashq progressiyasi',
+        noHistoryData: 'Ushbu mashq bo‘yicha ma’lumot yo‘q.',
+        calcTitle: '1RM kalkulyatori',
+        weightLifted: 'Vazn',
+        repsCompleted: 'Takrorlar',
+        estimated1RM: 'Taxminiy 1RM',
         historyCardTitle: 'Mashg‘ulotlar tarixi',
-        historyCardDesc: 'O‘tgan mashg‘ulotlar taqvimi, takrorlar va setlar',
-        bodyCardTitle: 'Tana o‘lchamlari va vazn',
-        bodyCardDesc: 'Vazn grafigi, BMI hisoblash va tana aylanasi',
+        bodyCardTitle: 'Tana o‘lchovlari',
       };
     }
     return {
-      title: 'Progress & Analytics',
-      subtitle: 'Strength milestones, personal records, and muscle load balance',
-      tabProgression: 'Progression & PRs',
-      tabVolume: 'Balance & Tonnage',
-      tabStandards: '1RM & Standards',
+      title: 'Progress & Tables',
+      subtitle: 'Essential workout metrics, session log, and personal records in clean tables',
+      tabTables: 'Tables & PRs',
+      tabProgression: 'Chart & 1RM',
       totalWorkouts: 'Workouts',
-      totalTonnage: 'Total Tonnage',
-      personalRecords: 'Personal Records',
-      timeUnderLoad: 'Time Under Load',
-      hrs: 'hrs',
-      progressionTitle: 'Strength & Weight Progression',
-      progressionDesc: 'Track 1RM and working weight milestones over time for any movement.',
-      noHistoryData: 'No historical logs recorded yet for this exercise.',
-      prHallTitle: 'Personal Records (PRs)',
-      heaviestWeight: 'Heaviest Weight',
-      bestE1rm: 'Best Est. 1RM',
-      maxSetVolume: 'Max Set Volume',
-      maxReps: 'Max Reps',
-      repsUnit: 'reps',
-      muscleVolumeTitle: 'Muscle Volume Distribution',
-      muscleVolumeDesc: 'Completed sets compared against hypertrophy benchmarks (10–20 sets).',
-      completedSets: 'completed sets',
-      targetSets: 'Target: 12–16 sets',
-      statusOptimal: 'Optimal (MEV–MRV)',
-      statusHigh: 'High Overload',
-      statusMaint: 'Maintenance (MV)',
-      statusUntrained: 'Untrained',
-      calcTitle: '1RM & Working Percentages Calculator',
-      calcDesc: 'Calculate theoretical 1RM (Brzycki) and working loads across intensity zones.',
-      weightLifted: 'Weight Lifted',
-      repsCompleted: 'Reps Completed',
-      estimated1RM: 'Estimated 1RM',
-      workingMatrix: 'Working Load Percentages (% of 1RM)',
-      standardsTitle: 'Athletic Strength Classification',
-      standardsDesc: 'Evaluates your 1RM records against global strength benchmarks.',
-      currentBest: 'Current Best:',
-      notLogged: 'Not logged',
-      allMuscles: 'All Muscles',
+      totalTonnage: 'Tonnage',
+      cardioTotal: 'Cardio',
+      personalRecords: 'Records (PR)',
+      minUnit: 'min',
+      recentWorkoutsTitle: 'Recent Workouts',
+      colDate: 'Date',
+      colWorkout: 'Workout',
+      colType: 'Type',
+      colSets: 'Sets',
+      colResult: 'Tonnage / Cardio',
+      colKcal: 'Kcal',
+      typeStrength: 'Strength',
+      typeCardio: 'Cardio',
+      typeMixed: 'Mixed',
+      prTableTitle: 'Personal Records (PR)',
+      colExercise: 'Exercise',
+      colMaxWeight: 'Max Weight',
+      colBest1RM: '1RM',
+      colMaxReps: 'Max Reps',
+      allMuscles: 'All',
       chest: 'Chest',
       back: 'Back',
       legs: 'Legs',
       shoulders: 'Shoulders',
       arms: 'Arms',
       core: 'Core',
-      noMuscleRecords: 'No records for the selected muscle group.',
+      noWorkouts: 'No completed workouts yet.',
+      noRecords: 'No records for the selected filter.',
+      progressionTitle: 'Exercise Progression',
+      noHistoryData: 'No history yet for this exercise.',
+      calcTitle: '1RM Calculator',
+      weightLifted: 'Weight',
+      repsCompleted: 'Reps',
+      estimated1RM: 'Est. 1RM',
       historyCardTitle: 'Workout History',
-      historyCardDesc: 'Past workout calendar, sets, and rep logs',
-      bodyCardTitle: 'Body Metrics & Weight',
-      bodyCardDesc: 'Weight trend, BMI calculation, and body measurements',
+      bodyCardTitle: 'Body Metrics',
     };
   }, [language]);
 
@@ -245,21 +217,18 @@ export const ProgressPage: React.FC = () => {
     [labels]
   );
 
-  // Fetch all personal records
   const { data: rawRecordGroups } = useQuery<ExerciseRecordGroup[]>({
     queryKey: ['records'],
     queryFn: () => apiClient<ExerciseRecordGroup[]>('/progress/records'),
   });
   const recordGroups = Array.isArray(rawRecordGroups) ? rawRecordGroups : [];
 
-  // Fetch workout history for analytics
   const { data: workoutsData } = useQuery<{ items: WorkoutHistoryItem[] }>({
     queryKey: ['workouts'],
     queryFn: () => apiClient<{ items: WorkoutHistoryItem[] }>('/workouts?limit=100'),
   });
   const workouts = Array.isArray(workoutsData?.items) ? workoutsData.items : [];
 
-  // Fetch exercise catalog for dropdown
   const { data: rawExercises } = useQuery<Exercise[]>({
     queryKey: ['exercises'],
     queryFn: () => apiClient<Exercise[]>('/exercises'),
@@ -271,276 +240,303 @@ export const ProgressPage: React.FC = () => {
   const activeExercise = exercises.find((e) => e.id === activeExerciseId);
   const activeExerciseName = activeExercise?.name || labels.progressionTitle;
 
-  // Fetch time-series history for chosen exercise
   const { data: historyData } = useQuery<ExerciseHistoryResponse>({
     queryKey: ['history', activeExerciseId],
     queryFn: () => apiClient<ExerciseHistoryResponse>(`/progress/history/${activeExerciseId}`),
-    enabled: !!activeExerciseId,
+    enabled: !!activeExerciseId && activeTab === 'progression',
   });
 
-  // 1RM calculations based on Brzycki or Epley formula
-  const brzycki1RM = useMemo(() => {
-    if (calcReps <= 1 || calcWeight <= 0) return calcWeight;
-    const brzycki = calcWeight * (36 / (37 - Math.min(calcReps, 36)));
-    return Math.round(brzycki * 10) / 10;
-  }, [calcWeight, calcReps]);
+  // Simple, straightforward totals across strength + cardio
+  const workoutRows = useMemo(() => {
+    return workouts
+      .filter((w) => w.status !== 'in_progress' && w.status !== 'cancelled')
+      .slice(0, 20)
+      .map((w) => {
+        const summary = calculateSimpleWorkoutSummary(w.exercises || [], w.duration_seconds || 0);
+        return {
+          id: w.id,
+          name: w.name || 'Workout',
+          date: w.started_at ? new Date(w.started_at).toLocaleDateString() : '—',
+          summary,
+        };
+      });
+  }, [workouts]);
 
-  const epley1RM = useMemo(() => {
-    if (calcReps <= 1 || calcWeight <= 0) return calcWeight;
-    const epley = calcWeight * (1 + calcReps / 30);
-    return Math.round(epley * 10) / 10;
-  }, [calcWeight, calcReps]);
+  const kpiSummary = useMemo(() => {
+    let totalTonnageKg = 0;
+    let totalCardioMin = 0;
+    for (const row of workoutRows) {
+      totalTonnageKg += row.summary.totalVolumeKg;
+      totalCardioMin += row.summary.cardioMinutes;
+    }
+    return {
+      count: workouts.filter((w) => w.status !== 'in_progress' && w.status !== 'cancelled').length,
+      tonnageKg: Math.round(totalTonnageKg),
+      cardioMin: Math.round(totalCardioMin),
+      prs: recordGroups.length,
+    };
+  }, [workoutRows, workouts, recordGroups.length]);
 
-  const calculated1RM = calcFormula === 'epley' ? epley1RM : brzycki1RM;
+  const exerciseMuscleMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const ex of exercises) {
+      const m = (ex.primary_muscle || ex.primary_muscle_group || '').toLowerCase();
+      if (['quads', 'hamstrings', 'glutes', 'calves', 'legs'].includes(m)) map.set(ex.id, 'legs');
+      else if (['biceps', 'triceps', 'forearms', 'arms'].includes(m)) map.set(ex.id, 'arms');
+      else map.set(ex.id, m || 'all');
+    }
+    return map;
+  }, [exercises]);
+
+  const filteredRecords = useMemo(() => {
+    if (selectedMuscle === 'all') return recordGroups;
+    return recordGroups.filter((g) => exerciseMuscleMap.get(g.exercise_id) === selectedMuscle);
+  }, [recordGroups, selectedMuscle, exerciseMuscleMap]);
+
+  const estimated1RM = useMemo(() => {
+    if (calcReps <= 1 || calcWeight <= 0) return calcWeight;
+    return Math.round(calcWeight * (1 + calcReps / 30) * 10) / 10;
+  }, [calcWeight, calcReps]);
 
   const percentageTable = useMemo(() => {
-    const percentages = [50, 60, 70, 80, 90, 95, 100];
-    return percentages.map((pct) => ({
-      percentage: pct,
-      weightKg: Math.round(((calculated1RM * pct) / 100) * 10) / 10,
-      repsGoal:
-        pct === 100 ? '1' :
-        pct === 95 ? '2' :
-        pct === 90 ? '3–4' :
-        pct === 80 ? '7–8' :
-        pct === 70 ? '11–12' :
-        pct === 60 ? '15+' : '20+',
+    return [60, 70, 80, 90, 100].map((pct) => ({
+      pct,
+      kg: Math.round(((estimated1RM * pct) / 100) * 10) / 10,
+      reps: pct === 100 ? '1' : pct === 90 ? '3–4' : pct === 80 ? '7–8' : pct === 70 ? '10–12' : '15+',
     }));
-  }, [calculated1RM]);
-
-  // Filter PR groups by muscle
-  const filteredRecordGroups = useMemo(() => {
-    if (selectedMuscle === 'all') return recordGroups;
-    return recordGroups.filter((g) => {
-      const exObj = exercises.find((e) => e.id === g.exercise_id);
-      const muscle = (exObj?.primary_muscle_group || exObj?.primary_muscle || '').toLowerCase();
-      if (selectedMuscle === 'legs') {
-        return muscle === 'legs' || muscle === 'quads' || muscle === 'hamstrings' || muscle === 'calves';
-      }
-      if (selectedMuscle === 'arms') {
-        return muscle === 'arms' || muscle === 'biceps' || muscle === 'triceps';
-      }
-      return muscle === selectedMuscle.toLowerCase();
-    });
-  }, [recordGroups, exercises, selectedMuscle]);
-
-  // Overall Athletics Analytics summary
-  const analyticsSummary = useMemo(() => {
-    let totalTonnage = 0;
-    let totalSets = 0;
-    let totalSecs = 0;
-
-    const muscleSets: Record<string, number> = {
-      [labels.chest]: 0,
-      [labels.back]: 0,
-      [labels.legs]: 0,
-      [labels.shoulders]: 0,
-      [labels.arms]: 0,
-      [labels.core]: 0,
-    };
-
-    const mapMuscleToLabel = (rawMuscle: string): string | null => {
-      const m = rawMuscle.toLowerCase().trim();
-      if (!m) return null;
-      if (m === 'chest' || m.includes('pec')) return labels.chest;
-      if (m === 'back' || m === 'lats' || m === 'traps' || m.includes('lower_back')) return labels.back;
-      if (m === 'legs' || m === 'quads' || m === 'hamstrings' || m === 'glutes' || m === 'calves') return labels.legs;
-      if (m === 'shoulders' || m.includes('delt')) return labels.shoulders;
-      if (m === 'arms' || m === 'biceps' || m === 'triceps' || m === 'forearms') return labels.arms;
-      if (m === 'core' || m === 'abs') return labels.core;
-      return null;
-    };
-
-    for (const w of workouts) {
-      totalTonnage += w.total_volume_kg || 0;
-      totalSets += w.completed_sets_count || 0;
-      totalSecs += w.duration_seconds || 0;
-
-      for (const ex of w.exercises || []) {
-        const name = (ex.exercise_name || '').toLowerCase();
-        const catalogEx = exercises.find(
-          (e) =>
-            (ex.exercise_id && e.id === ex.exercise_id) ||
-            (name && e.name.toLowerCase().trim() === name.trim())
-        );
-        const mappedFromCatalog = catalogEx
-          ? mapMuscleToLabel(catalogEx.primary_muscle_group || catalogEx.primary_muscle || '')
-          : null;
-
-        let group = mappedFromCatalog;
-        if (!group) {
-          if (name.includes('leg press') || name.includes('жим ногами') || name.includes('squat') || name.includes('leg') || name.includes('lunge') || name.includes('calf') || name.includes('присед')) {
-            group = labels.legs;
-          } else if (name.includes('shoulder') || name.includes('overhead') || name.includes('military') || name.includes('arnold') || name.includes('delt') || name.includes('жим стоя') || name.includes('жим гантелей сидя') || name.includes('raise') || name.includes('мах')) {
-            group = labels.shoulders;
-          } else if (name.includes('pull') || name.includes('row') || name.includes('lat') || name.includes('deadlift') || name.includes('тяга') || name.includes('подтяг') || name.includes('становая')) {
-            group = labels.back;
-          } else if (name.includes('curl') || name.includes('tricep') || name.includes('bicep') || name.includes('extension') || name.includes('бицепс') || name.includes('трицепс')) {
-            group = labels.arms;
-          } else if (name.includes('crunch') || name.includes('plank') || name.includes('ab') || name.includes('core') || name.includes('пресс') || name.includes('планк')) {
-            group = labels.core;
-          } else if (name.includes('bench') || name.includes('chest') || name.includes('dip') || name.includes('fly') || name.includes('press') || name.includes('жим')) {
-            group = labels.chest;
-          } else {
-            group = labels.chest;
-          }
-        }
-
-        muscleSets[group] = (muscleSets[group] || 0) + (ex.sets?.length || 0);
-      }
-    }
-
-    const totalPRs = recordGroups.reduce((acc, g) => acc + (g.records?.length || 1), 0);
-
-    return {
-      totalWorkouts: workouts.length,
-      totalTonnageKg: totalTonnage,
-      totalSets,
-      totalHours: Math.round((totalSecs / 3600) * 10) / 10,
-      totalPRs,
-      muscleSets,
-    };
-  }, [workouts, recordGroups, exercises, labels]);
-
-  // Strength Standards
-  const strengthStandards = useMemo(() => {
-    const targets = [
-      { name: 'Barbell Bench Press', keys: ['bench press', 'жим лежа', 'жим штанги'], beginner: 60, intermediate: 90, advanced: 120, elite: 150 },
-      { name: 'Barbell Back Squat', keys: ['squat', 'присед'], beginner: 80, intermediate: 120, advanced: 160, elite: 200 },
-      { name: 'Barbell Deadlift', keys: ['deadlift', 'становая'], beginner: 100, intermediate: 140, advanced: 190, elite: 240 },
-      { name: 'Overhead Shoulder Press', keys: ['overhead', 'military', 'армейский жим', 'жим стоя'], beginner: 40, intermediate: 60, advanced: 80, elite: 100 },
-      { name: 'Weighted Pull-Up', keys: ['pull-up', 'pull up', 'подтягивания'], beginner: 10, intermediate: 25, advanced: 45, elite: 65 },
-    ];
-
-    return targets.map((t) => {
-      const match = recordGroups.find((g) => {
-        const lower = (g.exercise_name || '').toLowerCase();
-        return t.keys.some((k) => lower.includes(k));
-      });
-      const best1RM = match?.best_e1rm_kg || match?.best_weight_kg || 0;
-
-      let level = 'Unranked';
-      let progressPct = 0;
-      let badgeColor = 'neutral';
-
-      if (best1RM >= t.elite) {
-        level = 'Elite';
-        progressPct = 100;
-        badgeColor = 'accent';
-      } else if (best1RM >= t.advanced) {
-        level = 'Advanced';
-        progressPct = 75 + ((best1RM - t.advanced) / (t.elite - t.advanced)) * 25;
-        badgeColor = 'brand';
-      } else if (best1RM >= t.intermediate) {
-        level = 'Intermediate';
-        progressPct = 50 + ((best1RM - t.intermediate) / (t.advanced - t.intermediate)) * 25;
-        badgeColor = 'info';
-      } else if (best1RM >= t.beginner) {
-        level = 'Novice';
-        progressPct = 25 + ((best1RM - t.beginner) / (t.intermediate - t.beginner)) * 25;
-        badgeColor = 'success';
-      } else if (best1RM > 0) {
-        level = 'Beginner';
-        progressPct = (best1RM / t.beginner) * 25;
-        badgeColor = 'neutral';
-      }
-
-      return {
-        ...t,
-        best1RM: Math.round(best1RM * 10) / 10,
-        level,
-        progressPct: Math.min(100, Math.max(5, Math.round(progressPct))),
-        badgeColor: badgeColor as any,
-      };
-    });
-  }, [recordGroups]);
-
-  // Strictly 3 Focused Analytics Tabs
-  const navTabs = useMemo(
-    () => [
-      { id: 'progression', label: t('progress.tabProgression'), icon: <TrendingUp className="w-3.5 h-3.5" /> },
-      { id: 'volume', label: t('progress.tabVolume'), icon: <PieChart className="w-3.5 h-3.5" /> },
-      { id: 'standards', label: t('progress.tabStandards'), icon: <Shield className="w-3.5 h-3.5" /> },
-    ],
-    [t]
-  );
-
-  const formattedTonnage = useMemo(() => {
-    if (unitPref === 'lb') {
-      const lbs = kgToLb(analyticsSummary.totalTonnageKg);
-      return lbs >= 2000 ? `${(lbs / 2000).toFixed(1)} t` : `${Math.round(lbs)} lb`;
-    }
-    if (analyticsSummary.totalTonnageKg >= 1000) {
-      return `${(analyticsSummary.totalTonnageKg / 1000).toFixed(1)} ${language === 'ru' ? 'т' : 't'}`;
-    }
-    return `${analyticsSummary.totalTonnageKg.toFixed(0)} kg`;
-  }, [analyticsSummary.totalTonnageKg, unitPref, language]);
+  }, [estimated1RM]);
 
   return (
-    <div className="space-y-6 pb-10">
-      {/* Royal Violet Header & Tab Bar */}
-      <div className="royal-hero-gradient rounded-[24px] p-5 sm:p-7 text-white royal-card-shadow flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+    <div className="max-w-5xl mx-auto px-4 py-6 pb-28 space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-[26px] sm:text-[32px] font-extrabold text-white tracking-[-0.02em] leading-tight">
-            {labels.title}
-          </h1>
-          <p className="text-[13px] sm:text-[14px] text-white/80 mt-1">{t('progress.subtitle')}</p>
+          <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">{labels.title}</h1>
+          <p className="text-sm text-[var(--text-secondary)] mt-0.5">{labels.subtitle}</p>
         </div>
-
-        <Tabs
-          tabs={navTabs}
-          selectedKey={activeTab}
-          onSelectionChange={setActiveTab}
-          size="md"
-        />
-      </div>
-
-      {/* Top 4 KPI Cards (Indigo + Teal Dual Feature Cards + Elevated White Cards matching Figma Screen 05/17) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="indigo-card-gradient rounded-[20px] p-5 flex flex-col justify-between gap-1.5 text-white royal-card-shadow">
-          <div className="text-[24px] sm:text-[26px] font-extrabold text-white font-mono tabular-nums leading-none">
-            {analyticsSummary.totalWorkouts}
-          </div>
-          <div className="text-[12px] text-white/80 font-semibold">{labels.totalWorkouts}</div>
-        </div>
-
-        <div className="teal-card-gradient rounded-[20px] p-5 flex flex-col justify-between gap-1.5 text-white royal-card-shadow">
-          <div className="text-[24px] sm:text-[26px] font-extrabold text-white font-mono tabular-nums leading-none">
-            {formattedTonnage}
-          </div>
-          <div className="text-[12px] text-white/85 font-semibold">{labels.totalTonnage}</div>
-        </div>
-
-        <div className="bg-white border border-[#ECEAF6] rounded-[20px] p-5 flex flex-col justify-between gap-1.5 royal-card-shadow">
-          <div className="text-[24px] sm:text-[26px] font-extrabold text-[#6D28D9] font-mono tabular-nums leading-none">
-            {analyticsSummary.totalPRs}
-          </div>
-          <div className="text-[12px] text-[#6B7280] font-semibold">{labels.personalRecords}</div>
-        </div>
-
-        <div className="bg-white border border-[#ECEAF6] rounded-[20px] p-5 flex flex-col justify-between gap-1.5 royal-card-shadow">
-          <div className="text-[24px] sm:text-[26px] font-extrabold text-[#1E1B4B] font-mono tabular-nums leading-none">
-            {analyticsSummary.totalHours} {labels.hrs}
-          </div>
-          <div className="text-[12px] text-[#6B7280] font-semibold">{labels.timeUnderLoad}</div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => navigate('/history')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition"
+          >
+            <CalendarIcon className="w-3.5 h-3.5" />
+            {labels.historyCardTitle}
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+          <button
+            onClick={() => navigate('/body')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition"
+          >
+            <Scale className="w-3.5 h-3.5" />
+            {labels.bodyCardTitle}
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
 
-      {/* TAB 1: PROGRESSION & PERSONAL RECORDS */}
-      {activeTab === 'progression' && (
-        <div className="space-y-5">
-          {/* Exercise Progression Curve Card */}
-          <div className="bg-white border border-[#ECEAF6] rounded-[22px] p-5 space-y-4 royal-card-shadow">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#ECEAF6]">
-              <div>
-                <h2 className="text-[16px] font-bold text-[#1E1B4B]">{labels.progressionTitle}</h2>
-                <p className="text-[12px] text-[#6B7280] mt-0.5">{labels.progressionDesc}</p>
+      {/* 4 Clean KPI Tiles */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4">
+          <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+            <Dumbbell className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+            {labels.totalWorkouts}
+          </div>
+          <div className="text-2xl font-bold text-[var(--text-primary)] mt-1">{kpiSummary.count}</div>
+        </div>
+        <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4">
+          <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+            <Flame className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+            {labels.totalTonnage}
+          </div>
+          <div className="text-2xl font-bold text-[var(--text-primary)] mt-1">
+            {kpiSummary.tonnageKg >= 1000
+              ? `${(kpiSummary.tonnageKg / 1000).toFixed(1)}t`
+              : formatWeight(kpiSummary.tonnageKg, unitPref)}
+          </div>
+        </div>
+        <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4">
+          <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+            <Activity className="w-3.5 h-3.5 text-emerald-400" />
+            {labels.cardioTotal}
+          </div>
+          <div className="text-2xl font-bold text-[var(--text-primary)] mt-1">
+            {kpiSummary.cardioMin} {labels.minUnit}
+          </div>
+        </div>
+        <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4">
+          <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+            <Trophy className="w-3.5 h-3.5 text-amber-400" />
+            {labels.personalRecords}
+          </div>
+          <div className="text-2xl font-bold text-[var(--text-primary)] mt-1">{kpiSummary.prs}</div>
+        </div>
+      </div>
+
+      {/* Simple 2-Tab Switcher */}
+      <Tabs
+        selectedKey={activeTab}
+        onSelectionChange={setActiveTab}
+        tabs={[
+          { id: 'tables', label: labels.tabTables },
+          { id: 'progression', label: labels.tabProgression },
+        ]}
+      />
+
+      {activeTab === 'tables' ? (
+        <div className="space-y-6">
+          {/* Table 1: Recent Workouts (Strength + Cardio) */}
+          <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden">
+            <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                {labels.recentWorkoutsTitle}
+              </h2>
+            </div>
+            {workoutRows.length === 0 ? (
+              <div className="p-6 text-center text-sm text-[var(--text-secondary)]">
+                {labels.noWorkouts}
               </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-[var(--bg-well)] text-xs uppercase tracking-wider text-[var(--text-secondary)]">
+                    <tr>
+                      <th className="px-4 py-2.5 font-medium">{labels.colDate}</th>
+                      <th className="px-4 py-2.5 font-medium">{labels.colWorkout}</th>
+                      <th className="px-4 py-2.5 font-medium">{labels.colType}</th>
+                      <th className="px-4 py-2.5 font-medium text-right">{labels.colSets}</th>
+                      <th className="px-4 py-2.5 font-medium text-right">{labels.colResult}</th>
+                      <th className="px-4 py-2.5 font-medium text-right">{labels.colKcal}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {workoutRows.map((row) => (
+                      <tr key={row.id} className="hover:bg-[var(--bg-well)]/60 transition">
+                        <td className="px-4 py-2.5 text-xs text-[var(--text-secondary)] whitespace-nowrap">
+                          {row.date}
+                        </td>
+                        <td className="px-4 py-2.5 font-medium text-[var(--text-primary)]">
+                          {row.name}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium ${
+                              row.summary.workoutCategory === 'cardio'
+                                ? 'bg-emerald-500/15 text-emerald-400'
+                                : row.summary.workoutCategory === 'mixed'
+                                ? 'bg-amber-500/15 text-amber-400'
+                                : 'bg-violet-500/15 text-violet-300'
+                            }`}
+                          >
+                            {row.summary.workoutCategory === 'cardio'
+                              ? labels.typeCardio
+                              : row.summary.workoutCategory === 'mixed'
+                              ? labels.typeMixed
+                              : labels.typeStrength}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-[var(--text-secondary)]">
+                          {row.summary.completedSets}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums font-medium text-[var(--text-primary)] whitespace-nowrap">
+                          {row.summary.cardioMinutes > 0 && row.summary.totalVolumeKg > 0
+                            ? `${formatWeight(row.summary.totalVolumeKg, unitPref)} · ${row.summary.cardioMinutes} ${labels.minUnit}`
+                            : row.summary.cardioMinutes > 0
+                            ? `${row.summary.cardioMinutes} ${labels.minUnit}${row.summary.cardioDistanceKm > 0 ? ` (${row.summary.cardioDistanceKm} km)` : ''}`
+                            : formatWeight(row.summary.totalVolumeKg, unitPref)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-xs text-[var(--text-secondary)]">
+                          ~{row.summary.estimatedCalories}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
 
+          {/* Table 2: Personal Records */}
+          <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden">
+            <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                {labels.prTableTitle}
+              </h2>
+              <div className="flex flex-wrap gap-1.5">
+                {muscleFilters.map((f) => (
+                  <button
+                    key={f.id}
+                    onClick={() => setSelectedMuscle(f.id)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition ${
+                      selectedMuscle === f.id
+                        ? 'bg-[var(--accent-primary)] text-white'
+                        : 'bg-[var(--bg-well)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {filteredRecords.length === 0 ? (
+              <div className="p-6 text-center text-sm text-[var(--text-secondary)]">
+                {labels.noRecords}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-[var(--bg-well)] text-xs uppercase tracking-wider text-[var(--text-secondary)]">
+                    <tr>
+                      <th className="px-4 py-2.5 font-medium">{labels.colExercise}</th>
+                      <th className="px-4 py-2.5 font-medium text-right">{labels.colMaxWeight}</th>
+                      <th className="px-4 py-2.5 font-medium text-right">{labels.colBest1RM}</th>
+                      <th className="px-4 py-2.5 font-medium text-right">{labels.colMaxReps}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {filteredRecords.map((group) => (
+                      <tr
+                        key={group.exercise_id}
+                        onClick={() => {
+                          setSelectedExerciseId(group.exercise_id);
+                          setActiveTab('progression');
+                        }}
+                        className="hover:bg-[var(--bg-well)]/60 cursor-pointer transition"
+                      >
+                        <td className="px-4 py-2.5 font-medium text-[var(--text-primary)]">
+                          {group.exercise_name}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-[var(--text-primary)]">
+                          {group.best_weight_kg ? formatWeight(group.best_weight_kg, unitPref) : '—'}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-[var(--accent-soft)] font-semibold">
+                          {group.best_e1rm_kg ? formatWeight(group.best_e1rm_kg, unitPref) : '—'}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-[var(--text-secondary)]">
+                          {group.max_reps ?? '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {/* Exercise Progression Chart */}
+          <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-[var(--accent-primary)]" />
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  {activeExerciseName}
+                </h2>
+              </div>
               <select
-                value={activeExerciseId}
+                value={activeExerciseId || ''}
                 onChange={(e) => setSelectedExerciseId(e.target.value)}
-                className="min-h-[42px] bg-[#F8F7FC] border border-[#E2E0F0] text-[#1E1B4B] text-[13px] font-semibold rounded-[12px] px-3.5 focus:outline-none focus:border-[#6D28D9] max-w-xs cursor-pointer"
+                className="rounded-lg bg-[var(--bg-well)] border border-[var(--border-subtle)] px-3 py-1.5 text-sm text-[var(--text-primary)]"
               >
                 {exercises.map((ex) => (
                   <option key={ex.id} value={ex.id}>
@@ -549,7 +545,6 @@ export const ProgressPage: React.FC = () => {
                 ))}
               </select>
             </div>
-
             {historyData?.data_points && historyData.data_points.length > 0 ? (
               <ExerciseProgressionChart
                 dataPoints={historyData.data_points}
@@ -557,340 +552,71 @@ export const ProgressPage: React.FC = () => {
                 unitPref={unitPref}
               />
             ) : (
-              <div className="bg-[#F8F7FC] border border-dashed border-[#DDD6FE] rounded-[14px] py-10 text-center text-[13px] text-[#6B7280]">
+              <p className="text-sm text-[var(--text-secondary)] py-8 text-center">
                 {labels.noHistoryData}
-              </div>
+              </p>
             )}
           </div>
 
-          {/* Personal Records Table */}
-          <div className="bg-white border border-[#ECEAF6] rounded-[22px] p-5 space-y-4 royal-card-shadow">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[#ECEAF6]">
-              <h2 className="text-[16px] font-bold text-[#1E1B4B]">
-                {labels.prHallTitle}{' '}
-                <span className="text-[#6B7280] font-mono font-normal">
-                  ({filteredRecordGroups.length})
-                </span>
-              </h2>
-
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                {muscleFilters.map((filter) => {
-                  const isActive = selectedMuscle === filter.id;
-                  return (
-                    <button
-                      key={filter.id}
-                      type="button"
-                      onClick={() => setSelectedMuscle(filter.id)}
-                      className={`min-h-[40px] px-3.5 rounded-[10px] border text-[12px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                        isActive
-                          ? 'bg-[#6D28D9] border-[#6D28D9] text-white'
-                          : 'bg-[#F8F7FC] border-[#ECEAF6] text-[#6B7280] hover:text-[#1E1B4B]'
-                      }`}
-                    >
-                      {filter.label}
-                    </button>
-                  );
-                })}
-              </div>
+          {/* Simple 1RM Calculator Table */}
+          <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 space-y-4">
+            <div className="flex items-center gap-2">
+              <Calculator className="w-4 h-4 text-[var(--accent-primary)]" />
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">{labels.calcTitle}</h2>
             </div>
-
-            {filteredRecordGroups.length === 0 ? (
-              <div className="text-center py-8 text-[#6B7280] text-[13px]">
-                {t('progress.noMuscleRecords')}
-              </div>
-            ) : (
-              <>
-                {/* Desktop Clean Table */}
-                <div className="hidden md:block overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-[#ECEAF6] text-[11px] font-bold uppercase tracking-[0.06em] text-[#6B7280]">
-                        <th className="pb-3 pr-4">{labels.progressionTitle.split(' ')[0]}</th>
-                        <th className="pb-3 px-4">{labels.heaviestWeight}</th>
-                        <th className="pb-3 px-4">{labels.bestE1rm}</th>
-                        <th className="pb-3 px-4">{labels.maxSetVolume}</th>
-                        <th className="pb-3 pl-4 text-right">{labels.maxReps}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#ECEAF6] text-[13px]">
-                      {filteredRecordGroups.map((group) => (
-                        <tr
-                          key={group.exercise_id}
-                          onClick={() => setSelectedExerciseId(group.exercise_id)}
-                          className="hover:bg-[#F8F7FC] transition-colors cursor-pointer"
-                        >
-                          <td className="py-3.5 pr-4 font-semibold text-[#1E1B4B]">
-                            {group.exercise_name}
-                          </td>
-                          <td className="py-3.5 px-4 font-mono font-bold text-[#6D28D9] tabular-nums">
-                            {group.best_weight_kg ? formatWeight(group.best_weight_kg, unitPref) : '—'}
-                          </td>
-                          <td className="py-3.5 px-4 font-mono font-semibold text-[#1E1B4B] tabular-nums">
-                            {group.best_e1rm_kg
-                              ? formatWeight(Math.round(group.best_e1rm_kg * 10) / 10, unitPref)
-                              : '—'}
-                          </td>
-                          <td className="py-3.5 px-4 font-mono text-[#6B7280] tabular-nums">
-                            {group.max_volume_set_kg
-                              ? formatWeight(group.max_volume_set_kg, unitPref)
-                              : '—'}
-                          </td>
-                          <td className="py-3.5 pl-4 text-right font-mono text-[#6B7280] tabular-nums">
-                            {group.max_reps ? `${group.max_reps} ${labels.repsUnit}` : '—'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Mobile Cards */}
-                <div className="md:hidden space-y-2.5">
-                  {filteredRecordGroups.map((group) => (
-                    <div
-                      key={group.exercise_id}
-                      onClick={() => setSelectedExerciseId(group.exercise_id)}
-                      className="p-4 rounded-[14px] bg-[#F8F7FC] border border-[#ECEAF6] space-y-3 cursor-pointer"
-                    >
-                      <div className="text-[14px] font-bold text-[#1E1B4B]">
-                        {group.exercise_name}
-                      </div>
-                      <div className="grid grid-cols-2 gap-2.5 text-[12px]">
-                        <div>
-                          <div className="text-[#6B7280] text-[11px]">{labels.heaviestWeight}</div>
-                          <div className="font-mono font-bold text-[#6D28D9] mt-0.5">
-                            {group.best_weight_kg ? formatWeight(group.best_weight_kg, unitPref) : '—'}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[#6B7280] text-[11px]">{labels.bestE1rm}</div>
-                          <div className="font-mono font-semibold text-[#1E1B4B] mt-0.5">
-                            {group.best_e1rm_kg
-                              ? formatWeight(Math.round(group.best_e1rm_kg * 10) / 10, unitPref)
-                              : '—'}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[#6B7280] text-[11px]">{labels.maxSetVolume}</div>
-                          <div className="font-mono text-[#6B7280] mt-0.5">
-                            {group.max_volume_set_kg
-                              ? formatWeight(group.max_volume_set_kg, unitPref)
-                              : '—'}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[#6B7280] text-[11px]">{labels.maxReps}</div>
-                          <div className="font-mono text-[#6B7280] mt-0.5">
-                            {group.max_reps ? `${group.max_reps} ${labels.repsUnit}` : '—'}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: VOLUME & MUSCLE BALANCE */}
-      {activeTab === 'volume' && (
-        <div className="space-y-5">
-          <MuscleBalanceRadarChart muscleSets={analyticsSummary.muscleSets} />
-          <TonnageVolumeHistoryChart workouts={workouts} unitPref={unitPref} />
-        </div>
-      )}
-
-      {/* TAB 3: 1RM CALCULATOR & STRENGTH STANDARDS */}
-      {activeTab === 'standards' && (
-        <div className="space-y-5">
-          {/* 1RM & Working Percentages Card */}
-          <div className="bg-white border border-[#ECEAF6] rounded-[22px] p-5 space-y-5 royal-card-shadow">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#ECEAF6]">
+            <div className="grid grid-cols-3 gap-3">
               <div>
-                <h2 className="text-[16px] font-bold text-[#1E1B4B] flex items-center gap-2">
-                  <Calculator className="w-4 h-4 text-[#6D28D9]" />
-                  <span>{labels.calcTitle}</span>
-                </h2>
-                <p className="text-[12px] text-[#6B7280] mt-0.5">{labels.calcDesc}</p>
+                <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                  {labels.weightLifted} ({unitPref})
+                </label>
+                <Input
+                  type="number"
+                  value={calcWeight}
+                  onChange={(e) => setCalcWeight(Number(e.target.value) || 0)}
+                />
               </div>
-
-              <div className="flex items-center gap-1 p-1 bg-[#F4F3FA] border border-[#ECEAF6] rounded-[12px] self-start">
-                <button
-                  type="button"
-                  onClick={() => setCalcFormula('brzycki')}
-                  className={`px-3 py-1.5 rounded-[9px] text-[12px] font-semibold transition-colors cursor-pointer ${
-                    calcFormula === 'brzycki'
-                      ? 'bg-white text-[#6D28D9] shadow-xs'
-                      : 'text-[#6B7280] hover:text-[#1E1B4B]'
-                  }`}
-                >
-                  Brzycki
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCalcFormula('epley')}
-                  className={`px-3 py-1.5 rounded-[9px] text-[12px] font-semibold transition-colors cursor-pointer ${
-                    calcFormula === 'epley'
-                      ? 'bg-white text-[#6D28D9] shadow-xs'
-                      : 'text-[#6B7280] hover:text-[#1E1B4B]'
-                  }`}
-                >
-                  Epley
-                </button>
+              <div>
+                <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                  {labels.repsCompleted}
+                </label>
+                <Input
+                  type="number"
+                  value={calcReps}
+                  onChange={(e) => setCalcReps(Math.max(1, Math.min(30, Number(e.target.value) || 1)))}
+                />
+              </div>
+              <div className="rounded-lg bg-[var(--bg-well)] border border-[var(--border-subtle)] px-3 py-2 flex flex-col justify-center">
+                <span className="text-xs text-[var(--text-secondary)]">{labels.estimated1RM}</span>
+                <span className="text-lg font-bold text-[var(--accent-soft)]">
+                  {unitPref === 'lb' ? `${Math.round(kgToLb(estimated1RM))} lb` : `${estimated1RM} kg`}
+                </span>
               </div>
             </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_240px] gap-4 items-stretch">
-              <Input
-                label={`${labels.weightLifted} (${unitPref.toUpperCase()})`}
-                type="number"
-                value={calcWeight}
-                onChange={(e) => setCalcWeight(Number(e.target.value))}
-                className="font-mono text-[16px] font-bold"
-              />
-
-              <Input
-                label={labels.repsCompleted}
-                type="number"
-                value={calcReps}
-                onChange={(e) => setCalcReps(Number(e.target.value))}
-                className="font-mono text-[16px] font-bold"
-              />
-
-              <div className="p-4 rounded-[16px] bg-[#F0EFFE] border border-[#DDD6FE] flex flex-col justify-center items-center text-center">
-                <div className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#6D28D9]">
-                  {labels.estimated1RM}
-                </div>
-                <div className="text-[26px] font-extrabold text-[#1E1B4B] font-mono tabular-nums mt-1">
-                  {formatWeight(calculated1RM, unitPref)}
-                </div>
-                <div className="text-[11px] font-mono text-[#6B7280] mt-1">
-                  {calcFormula === 'brzycki'
-                    ? `Epley: ${formatWeight(epley1RM, unitPref)}`
-                    : `Brzycki: ${formatWeight(brzycki1RM, unitPref)}`}
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-2.5">
-              <div className="text-[12px] font-bold uppercase tracking-[0.06em] text-[#6B7280]">
-                {labels.workingMatrix}
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
-                {percentageTable.map((item) => (
-                  <div
-                    key={item.percentage}
-                    className="p-3 rounded-[12px] bg-[#F8F7FC] border border-[#ECEAF6] flex flex-col justify-between gap-1"
-                  >
-                    <div className="flex items-center justify-between text-[12px]">
-                      <span className="font-bold text-[#1E1B4B]">{item.percentage}%</span>
-                      <span className="text-[10px] text-[#6B7280] font-mono">
-                        {item.repsGoal} {labels.repsUnit}
-                      </span>
-                    </div>
-                    <div className="text-[14px] font-bold text-[#6D28D9] font-mono tabular-nums">
-                      {formatWeight(item.weightKg, unitPref)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <StrengthStandardsBarChart standards={strengthStandards} unitPref={unitPref} />
-
-          {/* Strength Standards Classification Rows */}
-          <div className="bg-white border border-[#ECEAF6] rounded-[22px] p-5 space-y-4 royal-card-shadow">
-            <div className="pb-3 border-b border-[#ECEAF6]">
-              <h2 className="text-[16px] font-bold text-[#1E1B4B]">{labels.standardsTitle}</h2>
-              <p className="text-[12px] text-[#6B7280] mt-0.5">{labels.standardsDesc}</p>
-            </div>
-
-            <div className="space-y-3">
-              {strengthStandards.map((std, idx) => (
-                <div
-                  key={idx}
-                  className="p-4 rounded-[14px] bg-[#F8F7FC] border border-[#ECEAF6] space-y-2.5"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-[14px] font-bold text-[#1E1B4B]">{std.name}</h3>
-                      <div className="text-[12px] text-[#6B7280] font-mono mt-0.5">
-                        {labels.currentBest}{' '}
-                        <span className="text-[#6D28D9] font-bold">
-                          {std.best1RM > 0 ? formatWeight(std.best1RM, unitPref) : labels.notLogged}
-                        </span>
-                      </div>
-                    </div>
-
-                    <span className="px-2.5 py-1 rounded-[10px] bg-[#F0EFFE] border border-[#DDD6FE] text-[#6D28D9] text-[12px] font-bold self-start sm:self-center">
-                      {std.level}
-                    </span>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <ProgressBar value={std.progressPct} color="brand" size="sm" />
-                    <div className="flex justify-between text-[11px] text-[#6B7280] font-mono">
-                      <span>01 Beg ({std.beginner}kg)</span>
-                      <span>02 Nov ({std.intermediate}kg)</span>
-                      <span>03 Adv ({std.advanced}kg)</span>
-                      <span>04 Elite ({std.elite}kg)</span>
-                    </div>
-                  </div>
-                </div>
-              ))}
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-[var(--bg-well)] text-xs text-[var(--text-secondary)]">
+                  <tr>
+                    <th className="px-3 py-2 text-left">% 1RM</th>
+                    <th className="px-3 py-2 text-right">{labels.weightLifted}</th>
+                    <th className="px-3 py-2 text-right">{labels.repsCompleted}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)]">
+                  {percentageTable.map((row) => (
+                    <tr key={row.pct}>
+                      <td className="px-3 py-2 font-medium text-[var(--text-primary)]">{row.pct}%</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-[var(--text-primary)]">
+                        {formatWeight(row.kg, unitPref)}
+                      </td>
+                      <td className="px-3 py-2 text-right text-[var(--text-secondary)]">{row.reps}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
       )}
-
-      {/* Bottom Navigation Strip */}
-      <div className="pt-4 border-t border-[#ECEAF6] grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <button
-          type="button"
-          onClick={() => navigate('/history')}
-          className="min-h-[60px] p-4 rounded-[18px] bg-white hover:border-[#C4B5FD] border border-[#ECEAF6] royal-card-shadow flex items-center justify-between text-left cursor-pointer transition-all"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-[12px] bg-[#F0EFFE] border border-[#DDD6FE] flex items-center justify-center text-[#6D28D9] shrink-0">
-              <CalendarIcon className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-[14px] font-bold text-[#1E1B4B] truncate">
-                {t('progress.backToHistory')}
-              </div>
-              <div className="text-[12px] text-[#6B7280] truncate">
-                {t('progress.historyCardDesc')}
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-[#6B7280] shrink-0" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigate('/body')}
-          className="min-h-[60px] p-4 rounded-[18px] bg-white hover:border-[#C4B5FD] border border-[#ECEAF6] royal-card-shadow flex items-center justify-between text-left cursor-pointer transition-all"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-[12px] bg-[#ECFEFF] border border-[#A5F3FC] flex items-center justify-center text-[#0891B2] shrink-0">
-              <Scale className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-[14px] font-bold text-[#1E1B4B] truncate">
-                {t('progress.toBodyMetrics')}
-              </div>
-              <div className="text-[12px] text-[#6B7280] truncate">
-                {t('progress.bodyCardDesc')}
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-[#6B7280] shrink-0" />
-        </button>
-      </div>
     </div>
   );
 };
-export default ProgressPage;
