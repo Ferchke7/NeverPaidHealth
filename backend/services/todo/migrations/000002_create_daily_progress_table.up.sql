@@ -20,11 +20,11 @@ UPDATE todo_activity_logs
 
 CREATE INDEX IF NOT EXISTS idx_activity_logs_user_logdate ON todo_activity_logs(user_id, log_date);
 
--- Backfill daily spent minutes from existing activity logs
+-- Backfill daily spent minutes from existing activity logs (excluding checkbox task_completed markers)
 INSERT INTO todo_daily_progress (todo_id, user_id, day, spent_minutes)
-SELECT todo_id, user_id, log_date, SUM(duration_minutes)
+SELECT todo_id, user_id, log_date, COALESCE(SUM(duration_minutes), 0)
   FROM todo_activity_logs
- WHERE todo_id IS NOT NULL AND log_date IS NOT NULL
+ WHERE todo_id IS NOT NULL AND log_date IS NOT NULL AND session_type <> 'task_completed'
  GROUP BY todo_id, user_id, log_date
 ON CONFLICT (todo_id, day) DO UPDATE
   SET spent_minutes = EXCLUDED.spent_minutes;

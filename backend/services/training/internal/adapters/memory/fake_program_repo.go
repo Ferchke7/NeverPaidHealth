@@ -49,7 +49,7 @@ func (r *FakeProgramRepo) ListCommunity(_ context.Context, splitType string, sea
 
 	var list []*program.Program
 	for _, p := range r.programs {
-		if p.IsPublic() && matchesFilter(p, splitType, search) {
+		if p.IsPublic() && p.SourceProgramID() == nil && matchesFilter(p, splitType, search) {
 			list = append(list, p)
 		}
 	}

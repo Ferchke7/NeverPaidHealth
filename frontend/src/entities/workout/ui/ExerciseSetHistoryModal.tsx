@@ -1,8 +1,14 @@
-import React, { useState, useMemo } from 'react';
-import { Trophy, Calendar, Dumbbell, ArrowDownToLine, Flame, Check, Sparkles } from 'lucide-react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { Trophy, Calendar, Dumbbell, ArrowDownToLine, Check } from 'lucide-react';
 import { Modal } from '../../../shared/ui/modal.tsx';
 import { Button } from '../../../shared/ui/button.tsx';
-import { HistoricalSetRecord, getAllTimeExercisePR } from '../model/setHistory.ts';
+import { Tabs } from '../../../shared/ui/tabs.tsx';
+import {
+  HistoricalSetRecord,
+  getAllTimeExercisePR,
+  getTop3BestForSet,
+  getLast3RecentForSet,
+} from '../model/setHistory.ts';
 import { formatWeight } from '../../../shared/lib/units.ts';
 import { useAuthStore } from '../../user/model/authStore.ts';
 import { useTranslation } from '../../../shared/lib/i18n/i18n.ts';
@@ -12,15 +18,24 @@ interface ExerciseSetHistoryModalProps {
   isOpen: boolean;
   onClose: () => void;
   exerciseName: string;
+  measurementType?: string;
   initialSetNumber?: number;
   history: HistoricalSetRecord[];
-  onApplyValues?: (weightKg: number, reps: number) => void;
+  onApplyValues?: (
+    weightKg: number,
+    reps: number,
+    durationSeconds?: number,
+    distanceKm?: number
+  ) => void;
 }
+
+type HistoryTabKey = 'top3' | 'recent3' | 'all';
 
 export const ExerciseSetHistoryModal: React.FC<ExerciseSetHistoryModalProps> = ({
   isOpen,
   onClose,
   exerciseName,
+  measurementType = 'weight_reps',
   initialSetNumber,
   history,
   onApplyValues,
@@ -28,247 +43,232 @@ export const ExerciseSetHistoryModal: React.FC<ExerciseSetHistoryModalProps> = (
   const { t } = useTranslation();
   const unit = useAuthStore((s) => s.unitPreference);
 
-  // Selected set filter: null means "All sets"
   const [selectedSetFilter, setSelectedSetFilter] = useState<number | null>(
     initialSetNumber !== undefined ? initialSetNumber : null
   );
-
-  // Sort: 'date' (most recent sessions first) or 'best' (1RM)
-  const [sortBy, setSortBy] = useState<'best' | 'date'>('date');
+  const [activeTab, setActiveTab] = useState<HistoryTabKey>('top3');
   const [appliedId, setAppliedId] = useState<string | null>(null);
 
-  // PR Summary
+  useEffect(() => {
+    setSelectedSetFilter(initialSetNumber !== undefined ? initialSetNumber : null);
+  }, [initialSetNumber, isOpen]);
+
   const prSummary = useMemo(() => getAllTimeExercisePR(history), [history]);
 
-  // Unique set numbers present in the history
   const availableSetNumbers = useMemo(() => {
     const setNums = new Set<number>();
     history.forEach((r) => setNums.add(r.setNumber));
     return Array.from(setNums).sort((a, b) => a - b);
   }, [history]);
 
-  // Filtered and sorted records
   const displayRecords = useMemo(() => {
-    let list = selectedSetFilter === null
-      ? [...history]
-      : history.filter((r) => r.setNumber === selectedSetFilter);
+    if (history.length === 0) return [];
 
-    if (sortBy === 'best') {
-      list.sort((a, b) => {
-        if (b.e1rmKg !== a.e1rmKg) return b.e1rmKg - a.e1rmKg;
-        if (b.weightKg !== a.weightKg) return b.weightKg - a.weightKg;
-        if (b.reps !== a.reps) return b.reps - a.reps;
-        return new Date(b.date).getTime() - new Date(a.date).getTime();
-      });
-    } else {
-      list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    if (activeTab === 'top3') {
+      if (selectedSetFilter !== null) {
+        return getTop3BestForSet(history, selectedSetFilter).topRecords;
+      }
+      const working = history.filter((r) => r.setType !== 'warmup');
+      const pool = working.length > 0 ? working : history;
+      return [...pool]
+        .sort((a, b) => {
+          if (b.e1rmKg !== a.e1rmKg) return b.e1rmKg - a.e1rmKg;
+          if (b.weightKg !== a.weightKg) return b.weightKg - a.weightKg;
+          if (b.reps !== a.reps) return b.reps - a.reps;
+          return (b.durationSeconds || 0) - (a.durationSeconds || 0);
+        })
+        .slice(0, 3);
     }
 
-    return list;
-  }, [history, selectedSetFilter, sortBy]);
+    if (activeTab === 'recent3') {
+      if (selectedSetFilter !== null) {
+        return getLast3RecentForSet(history, selectedSetFilter).recentRecords;
+      }
+      return [...history]
+        .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+        .slice(0, 3);
+    }
+
+    const filtered =
+      selectedSetFilter === null
+        ? [...history]
+        : history.filter((r) => r.setNumber === selectedSetFilter);
+    return filtered.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  }, [history, selectedSetFilter, activeTab]);
+
+  const formatRecordPrimary = (rec: HistoricalSetRecord): string => {
+    const mType = rec.measurementType || measurementType;
+    if (mType === 'duration') {
+      const sec = rec.durationSeconds || rec.reps || 0;
+      return `${sec} ${t('common.sec')}`;
+    }
+    if (mType === 'distance_duration') {
+      const dist = rec.distanceKm ?? rec.weightKg ?? 0;
+      const mins = Math.round(((rec.durationSeconds || 0) / 60) * 10) / 10;
+      return `${dist} ${t('common.km')}${mins > 0 ? ` · ${mins} ${t('common.min')}` : ''}`;
+    }
+    if (mType === 'bodyweight_reps' && rec.weightKg === 0) {
+      return `0 ${unit === 'lb' ? t('common.lb') : t('common.kg')} × ${rec.reps}`;
+    }
+    return `${formatWeight(rec.weightKg, unit)} × ${rec.reps}`;
+  };
 
   const handleApply = (record: HistoricalSetRecord, uniqueKey: string) => {
-    if (onApplyValues) {
-      onApplyValues(record.weightKg, record.reps);
-      setAppliedId(uniqueKey);
-      setTimeout(() => {
-        setAppliedId(null);
-        onClose();
-      }, 350);
-    }
+    if (!onApplyValues) return;
+    onApplyValues(
+      record.weightKg,
+      record.reps,
+      record.durationSeconds,
+      record.distanceKm
+    );
+    setAppliedId(uniqueKey);
+    setTimeout(() => {
+      setAppliedId(null);
+      onClose();
+    }, 260);
   };
 
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      size="lg"
-      icon={
-        <div className="w-9 h-9 rounded-[12px] bg-[#F0EFFE] text-[#6D28D9] border border-[#DDD6FE] flex items-center justify-center">
-          <Dumbbell className="w-4 h-4" />
-        </div>
-      }
-      title={
-        <div className="flex items-center gap-2">
-          <span className="truncate max-w-[260px] sm:max-w-md text-[#1E1B4B]">{exerciseName}</span>
-        </div>
-      }
-      subtitle={
-        <span className="text-xs text-[#6B7280] font-medium">
-          {t('activeWorkout.historyModalTitle')}
-        </span>
-      }
+      size="md"
+      title={exerciseName}
+      subtitle={t('activeWorkout.historyModalTitle')}
       footer={
-        <Button variant="outline" size="md" onClick={onClose}>
+        <Button variant="outline" size="md" className="w-full" onClick={onClose}>
           {t('common.close')}
         </Button>
       }
     >
-      <div className="space-y-4 text-[#1E1B4B]">
-        {/* 1. All-time PR Stats Summary */}
-        <div className="grid grid-cols-3 gap-2.5">
-          <div className="flex flex-col items-center justify-center p-3 rounded-[14px] bg-[#F8F7FC] border border-[#ECEAF6] text-center">
-            <span className="text-[10px] uppercase font-semibold text-[#6B7280] flex items-center gap-1 mb-1">
-              <Trophy className="w-3 h-3 text-[#10B981]" />
-              {t('activeWorkout.allTimePR')}
-            </span>
-            <span className="text-sm sm:text-base font-bold tabular-nums text-[#6D28D9]">
-              {prSummary.best1RMKg > 0 ? `${formatWeight(prSummary.best1RMKg, unit)}` : '—'}
-            </span>
-            <span className="text-[10px] text-[#94A3B8]">1RM</span>
+      <div className="space-y-4">
+        {/* Summary KPI Strip */}
+        {history.length > 0 && (
+          <div className="grid grid-cols-3 gap-2">
+            <div className="p-2.5 rounded-[12px] bg-[var(--bg-well)] border border-[var(--border-subtle)] text-center">
+              <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+                {t('activeWorkout.allTimePR')}
+              </div>
+              <div className="text-sm font-bold tabular-nums text-[var(--accent-primary)] mt-0.5">
+                {prSummary.best1RMKg > 0 ? formatWeight(prSummary.best1RMKg, unit) : '—'}
+              </div>
+            </div>
+            <div className="p-2.5 rounded-[12px] bg-[var(--bg-well)] border border-[var(--border-subtle)] text-center">
+              <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+                {t('activeWorkout.bestWeight')}
+              </div>
+              <div className="text-sm font-bold tabular-nums text-[var(--text-primary)] mt-0.5 truncate">
+                {prSummary.bestRecord ? formatRecordPrimary(prSummary.bestRecord) : '—'}
+              </div>
+            </div>
+            <div className="p-2.5 rounded-[12px] bg-[var(--bg-well)] border border-[var(--border-subtle)] text-center">
+              <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+                {t('summary.sets')}
+              </div>
+              <div className="text-sm font-bold tabular-nums text-[var(--text-primary)] mt-0.5">
+                {prSummary.totalSets}
+              </div>
+            </div>
           </div>
+        )}
 
-          <div className="flex flex-col items-center justify-center p-3 rounded-[14px] bg-[#F8F7FC] border border-[#ECEAF6] text-center">
-            <span className="text-[10px] uppercase font-semibold text-[#6B7280] flex items-center gap-1 mb-1">
-              <Flame className="w-3 h-3 text-[#6D28D9]" />
-              {t('activeWorkout.bestWeight')}
-            </span>
-            <span className="text-sm sm:text-base font-bold tabular-nums text-[#1E1B4B]">
-              {prSummary.bestWeightKg > 0
-                ? `${formatWeight(prSummary.bestWeightKg, unit)} × ${prSummary.bestReps}`
-                : '—'}
-            </span>
-            <span className="text-[10px] text-[#94A3B8]">
-              {prSummary.bestRecord?.reps ? `${prSummary.bestRecord.reps} ${t('common.reps')}` : 'max reps'}
-            </span>
-          </div>
+        {/* Segmented Tabs: Top 3 (PR) | Recent 3 | All */}
+        <Tabs
+          selectedKey={activeTab}
+          onSelectionChange={(key) => setActiveTab(key as HistoryTabKey)}
+          items={[
+            { key: 'top3', label: t('activeWorkout.top3Tab') },
+            { key: 'recent3', label: t('activeWorkout.recent3Tab') },
+            { key: 'all', label: t('activeWorkout.allSetsTab') },
+          ]}
+        />
 
-          <div className="flex flex-col items-center justify-center p-3 rounded-[14px] bg-[#F8F7FC] border border-[#ECEAF6] text-center">
-            <span className="text-[10px] uppercase font-semibold text-[#6B7280] flex items-center gap-1 mb-1">
-              <Sparkles className="w-3 h-3 text-[#0891B2]" />
-              {t('activeWorkout.totalCompleted')}
-            </span>
-            <span className="text-sm sm:text-base font-bold tabular-nums text-[#1E1B4B]">
-              {prSummary.totalSets}
-            </span>
-            <span className="text-[10px] text-[#94A3B8]">{t('summary.sets')}</span>
-          </div>
-        </div>
-
-        {/* 2. Set Filter Tabs & Sort Controls */}
-        <div className="space-y-2.5">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+        {/* Set Number Filter Chips */}
+        {availableSetNumbers.length > 1 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
             <button
               type="button"
               onClick={() => setSelectedSetFilter(null)}
-              className={`h-9 px-3 rounded-[10px] text-xs font-semibold transition-colors shrink-0 cursor-pointer border ${
+              className={`h-8 px-3 rounded-full text-xs font-semibold transition-colors shrink-0 cursor-pointer border ${
                 selectedSetFilter === null
-                  ? 'bg-[#6D28D9] text-white border-[#6D28D9]'
-                  : 'bg-[#F8F7FC] text-[#6B7280] hover:text-[#1E1B4B] border-[#ECEAF6]'
+                  ? 'bg-[var(--accent-muted)] text-[var(--accent-primary)] border-[var(--accent-primary)]/40'
+                  : 'bg-[var(--bg-well)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
               }`}
             >
-              {t('activeWorkout.allSetsTab')} ({history.length})
+              {t('activeWorkout.allSetsTab')}
             </button>
-
             {availableSetNumbers.map((num) => {
-              const count = history.filter((r) => r.setNumber === num).length;
               const isSelected = selectedSetFilter === num;
               return (
                 <button
                   key={num}
                   type="button"
                   onClick={() => setSelectedSetFilter(num)}
-                  className={`h-9 px-3 rounded-[10px] text-xs font-semibold transition-colors shrink-0 cursor-pointer border ${
+                  className={`h-8 px-3 rounded-full text-xs font-semibold tabular-nums transition-colors shrink-0 cursor-pointer border ${
                     isSelected
-                      ? 'bg-[#6D28D9] text-white border-[#6D28D9]'
-                      : 'bg-[#F8F7FC] text-[#6B7280] hover:text-[#1E1B4B] border-[#ECEAF6]'
+                      ? 'bg-[var(--accent-muted)] text-[var(--accent-primary)] border-[var(--accent-primary)]/40'
+                      : 'bg-[var(--bg-well)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  {t('activeWorkout.setNumberTab', { number: num })} ({count})
+                  {t('activeWorkout.setNumberTab', { number: num })}
                 </button>
               );
             })}
           </div>
+        )}
 
-          <div className="flex items-center justify-between text-xs pt-1">
-            <span className="text-[#6B7280] font-medium">
-              {selectedSetFilter === null
-                ? t('activeWorkout.allSetsTab')
-                : t('activeWorkout.setNumberTab', { number: selectedSetFilter })}{' '}
-              · {displayRecords.length}
-            </span>
-
-            <div className="flex items-center gap-1 bg-[#F4F3FA] p-1 rounded-[10px] border border-[#ECEAF6]">
-              <button
-                type="button"
-                onClick={() => setSortBy('best')}
-                className={`h-8 px-2.5 rounded-[8px] text-[11px] font-semibold transition-colors cursor-pointer ${
-                  sortBy === 'best'
-                    ? 'bg-white text-[#6D28D9] shadow-xs'
-                    : 'text-[#6B7280] hover:text-[#1E1B4B]'
-                }`}
-              >
-                {t('activeWorkout.sortByBest')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setSortBy('date')}
-                className={`h-8 px-2.5 rounded-[8px] text-[11px] font-semibold transition-colors cursor-pointer ${
-                  sortBy === 'date'
-                    ? 'bg-white text-[#6D28D9] shadow-xs'
-                    : 'text-[#6B7280] hover:text-[#1E1B4B]'
-                }`}
-              >
-                {t('activeWorkout.sortByDate')}
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* 3. Scrollable List of Historical Sets */}
-        <div className="max-h-[46vh] sm:max-h-[50vh] overflow-y-auto space-y-2 pr-1">
+        {/* Records List */}
+        <div className="max-h-[44vh] overflow-y-auto space-y-2 pr-0.5">
           {displayRecords.length === 0 ? (
-            <div className="py-10 text-center text-[#94A3B8] text-xs flex flex-col items-center justify-center gap-2 bg-[#F8F7FC] border border-[#ECEAF6] rounded-[14px]">
-              <Dumbbell className="w-7 h-7 text-[#C4B5FD]" />
+            <div className="py-8 text-center text-[var(--text-secondary)] text-xs flex flex-col items-center justify-center gap-2 bg-[var(--bg-well)] border border-[var(--border-subtle)] rounded-[14px]">
+              <Dumbbell className="w-6 h-6 text-[var(--text-muted)]" />
               <span>{t('activeWorkout.noHistoryFound')}</span>
             </div>
           ) : (
             displayRecords.map((rec, idx) => {
               const uniqueKey = `${rec.workoutId}-${rec.setNumber}-${idx}`;
               const isApplied = appliedId === uniqueKey;
-              const isTop1 = sortBy === 'best' && idx === 0;
+              const isTop1 = activeTab === 'top3' && idx === 0;
 
               return (
                 <div
                   key={uniqueKey}
-                  className={`p-3 rounded-[14px] border flex items-center justify-between gap-3 ${
+                  className={`p-3 rounded-[12px] border flex items-center justify-between gap-3 ${
                     isTop1
-                      ? 'bg-[#F5F3FF] border-[#DDD6FE]'
-                      : 'bg-[#F8F7FC] border-[#ECEAF6]'
+                      ? 'bg-[var(--accent-muted)] border-[var(--accent-primary)]/35'
+                      : 'bg-[var(--bg-well)] border-[var(--border-subtle)]'
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-7 h-7 rounded-lg bg-white border border-[#ECEAF6] flex items-center justify-center font-semibold text-xs text-[#6B7280] tabular-nums shrink-0">
-                      #{idx + 1}
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      className={`w-7 h-7 rounded-[8px] border flex items-center justify-center font-bold text-xs tabular-nums shrink-0 ${
+                        isTop1
+                          ? 'bg-[var(--bg-surface)] border-[var(--accent-primary)]/40 text-[var(--accent-primary)]'
+                          : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {isTop1 ? <Trophy className="w-3.5 h-3.5" /> : `#${idx + 1}`}
                     </div>
 
                     <div className="min-w-0">
                       <div className="flex items-baseline gap-2 flex-wrap">
-                        <span className="text-sm font-bold tabular-nums text-[#1E1B4B]">
-                          {formatWeight(rec.weightKg, unit)} × {rec.reps}
+                        <span className="text-sm font-bold tabular-nums text-[var(--text-primary)]">
+                          {formatRecordPrimary(rec)}
                         </span>
                         {rec.e1rmKg > 0 && (
-                          <span className="text-[10px] font-semibold tabular-nums text-[#10B981] bg-[#ECFDF5] px-1.5 py-0.5 rounded border border-[#A7F3D0]">
-                            1RM: {formatWeight(rec.e1rmKg, unit)}
+                          <span className="text-[11px] font-semibold tabular-nums text-[var(--status-ok)] bg-[var(--status-ok-bg)] px-1.5 py-0.5 rounded-[6px]">
+                            e1RM {formatWeight(rec.e1rmKg, unit)}
                           </span>
                         )}
                       </div>
 
-                      <div className="flex items-center gap-2 mt-0.5 text-[11px] text-[#6B7280] truncate">
-                        <span>
-                          {t('activeWorkout.setNumberTab', { number: rec.setNumber })}
-                        </span>
+                      <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-[var(--text-secondary)] truncate">
+                        <span>{t('activeWorkout.setNumberTab', { number: rec.setNumber })}</span>
                         <span>·</span>
-                        <span className="truncate flex items-center gap-1">
-                          <Calendar className="w-3 h-3 text-[#94A3B8] inline shrink-0" />
+                        <span className="inline-flex items-center gap-1">
+                          <Calendar className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
                           {formatDate(rec.date)}
                         </span>
-                        {rec.workoutName && (
-                          <>
-                            <span>·</span>
-                            <span className="truncate text-[#94A3B8]">{rec.workoutName}</span>
-                          </>
-                        )}
                       </div>
                     </div>
                   </div>
@@ -279,20 +279,19 @@ export const ExerciseSetHistoryModal: React.FC<ExerciseSetHistoryModalProps> = (
                       onClick={() => handleApply(rec, uniqueKey)}
                       className={`h-9 px-3 rounded-[10px] text-xs font-semibold transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer border ${
                         isApplied
-                          ? 'bg-[#10B981] text-white border-[#10B981]'
-                          : 'bg-white hover:bg-[#F0EFFE] text-[#1E1B4B] hover:text-[#6D28D9] border-[#E2E0F0]'
+                          ? 'bg-[var(--status-ok)] text-[#082019] border-[var(--status-ok)]'
+                          : 'bg-[var(--bg-surface)] hover:border-[var(--border-strong)] text-[var(--text-primary)] border-[var(--border-subtle)]'
                       }`}
-                      title={t('activeWorkout.useValues')}
                     >
                       {isApplied ? (
                         <>
-                          <Check className="w-3.5 h-3.5 stroke-[3]" />
+                          <Check className="w-3.5 h-3.5 stroke-[2.75]" />
                           <span>{t('activeWorkout.applied')}</span>
                         </>
                       ) : (
                         <>
                           <ArrowDownToLine className="w-3.5 h-3.5" />
-                          <span className="hidden sm:inline">{t('activeWorkout.applyRecord')}</span>
+                          <span>{t('activeWorkout.applyRecord')}</span>
                         </>
                       )}
                     </button>

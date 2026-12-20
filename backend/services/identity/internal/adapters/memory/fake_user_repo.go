@@ -27,7 +27,7 @@ func (r *FakeUserRepo) GetByID(_ context.Context, id uuid.UUID) (*user.User, err
 	if !ok {
 		return nil, user.ErrUserNotFound
 	}
-	return u, nil
+	return u.Clone(), nil
 }
 
 func (r *FakeUserRepo) GetByGoogleSub(_ context.Context, sub string) (*user.User, error) {
@@ -36,7 +36,7 @@ func (r *FakeUserRepo) GetByGoogleSub(_ context.Context, sub string) (*user.User
 
 	for _, u := range r.users {
 		if u.GoogleSub() == sub {
-			return u, nil
+			return u.Clone(), nil
 		}
 	}
 	return nil, user.ErrUserNotFound
@@ -48,7 +48,7 @@ func (r *FakeUserRepo) GetByEmail(_ context.Context, email user.Email) (*user.Us
 
 	for _, u := range r.users {
 		if u.Email().String() == email.String() {
-			return u, nil
+			return u.Clone(), nil
 		}
 	}
 	return nil, user.ErrUserNotFound
@@ -58,6 +58,6 @@ func (r *FakeUserRepo) Save(_ context.Context, u *user.User) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	r.users[u.ID()] = u
+	r.users[u.ID()] = u.Clone()
 	return nil
 }

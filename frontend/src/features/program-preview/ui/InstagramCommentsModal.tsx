@@ -1,10 +1,5 @@
 import React, { useState, useMemo, useRef } from 'react';
-import {
-  X,
-  Trash2,
-  Shield,
-  MessageCircle,
-} from 'lucide-react';
+import { X, Trash2, Shield, MessageCircle, AlertCircle } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../shared/api/client.ts';
 import { Modal } from '../../../shared/ui/modal.tsx';
@@ -12,6 +7,7 @@ import { useAuthStore } from '../../../entities/user/model/authStore.ts';
 import { ProgramComment } from '../../../entities/program/model/types.ts';
 import { AthleteAvatar } from '../../../entities/user/ui/AthleteAvatar.tsx';
 import { useTranslation } from '../../../shared/lib/i18n/i18n.ts';
+import { formatDate } from '../../../shared/lib/dates.ts';
 
 interface CommentNode extends ProgramComment {
   children: CommentNode[];
@@ -21,136 +17,100 @@ interface InstagramCommentsModalProps {
   isOpen: boolean;
   onClose: () => void;
   programId: string;
+  sourceProgramId?: string | null;
   programTitle: string;
   programAuthorId?: string;
   onOpenAthlete?: (athleteId: string, name?: string, avatarUrl?: string) => void;
 }
 
-const QUICK_EMOJIS = ['🔥', '👏', '💪', '⚡', '🦾', '💯', '🏋️', '✅'];
-
-function loadLocalComments(programId: string): ProgramComment[] {
-  if (typeof window === 'undefined' || !programId) return [];
-  try {
-    const raw = localStorage.getItem(`np_program_comments_${programId}`);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveLocalComments(programId: string, list: ProgramComment[]): void {
-  if (typeof window === 'undefined' || !programId) return;
-  try {
-    localStorage.setItem(`np_program_comments_${programId}`, JSON.stringify(list));
-  } catch {
-    // ignore storage errors
-  }
-}
+const QUICK_EMOJIS = ['🔥', '👏', '💪', '⚡', '💯', '🏋️', '✅'];
 
 export const InstagramCommentsModal: React.FC<InstagramCommentsModalProps> = ({
   isOpen,
   onClose,
   programId,
+  sourceProgramId,
   programTitle,
   programAuthorId,
   onOpenAthlete,
 }) => {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const [commentText, setCommentText] = useState('');
-  const [replyingTo, setReplyingTo] = useState<{ id: string; author_name: string } | null>(null);
-  const [expandedReplies, setExpandedReplies] = useState<Record<string, boolean>>({});
-  const [localVersion, setLocalVersion] = useState(0);
+  // Bind discussion thread to original canonical program ID when viewing a forked personal copy
+  const canonicalProgramId = sourceProgramId || programId;
 
-  // Query comments
+  const [commentText, setCommentText] = useState('');
+  const [replyingTo, setReplyingTo] = useState<{
+    id: string;
+    author_name: string;
+  } | null>(null);
+  const [expandedReplies, setExpandedReplies] = useState<Record<string, boolean>>({});
+  const [networkError, setNetworkError] = useState<string | null>(null);
+
   const { data: rawComments, isLoading } = useQuery<ProgramComment[]>({
-    queryKey: ['program-comments', programId],
-    queryFn: () => apiClient<ProgramComment[]>(`/programs/${programId}/comments`),
-    enabled: isOpen && !!programId,
+    queryKey: ['program-comments', canonicalProgramId],
+    queryFn: () =>
+      apiClient<ProgramComment[]>(`/programs/${canonicalProgramId}/comments`),
+    enabled: isOpen && Boolean(canonicalProgramId),
   });
 
-  const comments = useMemo(() => {
-    const serverList = Array.isArray(rawComments) ? rawComments : [];
-    const localList = loadLocalComments(programId);
-    if (localList.length === 0) return serverList;
-    const seenIds = new Set(serverList.map((c) => c.id));
-    const merged = [...serverList];
-    for (const lc of localList) {
-      if (!seenIds.has(lc.id)) {
-        merged.push(lc);
-      }
-    }
-    return merged;
-  }, [rawComments, programId, localVersion]);
+  const comments = useMemo(
+    () => (Array.isArray(rawComments) ? rawComments : []),
+    [rawComments]
+  );
 
-  // Mutations
+  // Honest POST: never insert fake local-only comments when offline/failed!
   const postCommentMutation = useMutation({
     mutationFn: async () => {
       const trimmed = commentText.trim();
       if (!trimmed) return;
-      try {
-        return await apiClient<ProgramComment>(`/programs/${programId}/comments`, {
-          method: 'POST',
-          body: JSON.stringify({
-            content: trimmed,
-            parent_id: replyingTo?.id || null,
-            author_name: user?.display_name || 'Атлет',
-            avatar_url: user?.avatar_url || '',
-          }),
-        });
-      } catch {
-        const fallbackComment: ProgramComment = {
-          id: `local-${Date.now()}`,
-          program_id: programId,
-          user_id: user?.id || 'local-user',
-          author_name: user?.display_name || 'Атлет',
-          avatar_url: user?.avatar_url || '',
-          parent_id: replyingTo?.id || null,
+      setNetworkError(null);
+      return apiClient<ProgramComment>(`/programs/${canonicalProgramId}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({
           content: trimmed,
-          upvotes: 0,
-          has_upvoted: false,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          is_deleted: false,
-        };
-        const currentLocal = loadLocalComments(programId);
-        saveLocalComments(programId, [...currentLocal, fallbackComment]);
-        setLocalVersion((v) => v + 1);
-        return fallbackComment;
-      }
+          parent_id: replyingTo?.id || null,
+          author_name: user?.display_name || t('profile.athleteFallback'),
+          avatar_url: user?.avatar_url || '',
+        }),
+      });
     },
     onSuccess: () => {
       setCommentText('');
       setReplyingTo(null);
-      void queryClient.invalidateQueries({ queryKey: ['program-comments', programId] });
+      setNetworkError(null);
+      void queryClient.invalidateQueries({
+        queryKey: ['program-comments', canonicalProgramId],
+      });
       void queryClient.invalidateQueries({ queryKey: ['programs'] });
+    },
+    onError: () => {
+      setNetworkError(t('programs.commentNetworkError'));
     },
   });
 
   const deleteCommentMutation = useMutation({
     mutationFn: async (commentId: string) => {
-      if (commentId.startsWith('local-')) {
-        const remaining = loadLocalComments(programId).filter((c) => c.id !== commentId);
-        saveLocalComments(programId, remaining);
-        setLocalVersion((v) => v + 1);
-        return { deleted: commentId };
-      }
-      return apiClient(`/programs/${programId}/comments/${commentId}`, {
-        method: 'DELETE',
-      });
+      setNetworkError(null);
+      return apiClient(
+        `/programs/${canonicalProgramId}/comments/${commentId}`,
+        { method: 'DELETE' }
+      );
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['program-comments', programId] });
+      void queryClient.invalidateQueries({
+        queryKey: ['program-comments', canonicalProgramId],
+      });
       void queryClient.invalidateQueries({ queryKey: ['programs'] });
+    },
+    onError: () => {
+      setNetworkError(t('programs.commentNetworkError'));
     },
   });
 
-  // Build recursive tree
   const commentTree = useMemo(() => {
     const map = new Map<string, CommentNode>();
     const roots: CommentNode[] = [];
@@ -170,8 +130,9 @@ export const InstagramCommentsModal: React.FC<InstagramCommentsModalProps> = ({
       }
     }
 
-    // Chronological order like Instagram
-    roots.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+    roots.sort(
+      (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+    );
     return roots;
   }, [comments]);
 
@@ -184,28 +145,29 @@ export const InstagramCommentsModal: React.FC<InstagramCommentsModalProps> = ({
 
   const handleStartReply = (id: string, authorName: string) => {
     setReplyingTo({ id, author_name: authorName });
-    if (inputRef.current) {
-      inputRef.current.focus();
-    }
+    inputRef.current?.focus();
   };
 
   const handleAddEmoji = (emoji: string) => {
     setCommentText((prev) => prev + emoji);
-    if (inputRef.current) {
-      inputRef.current.focus();
-    }
+    inputRef.current?.focus();
   };
 
   const formatShortTime = (iso: string) => {
     const date = new Date(iso);
-    const now = new Date();
-    const diffSecs = Math.floor((now.getTime() - date.getTime()) / 1000);
+    const diffSecs = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
 
-    if (diffSecs < 60) return 'сейчас';
-    if (diffSecs < 3600) return `${Math.floor(diffSecs / 60)} мин.`;
-    if (diffSecs < 86400) return `${Math.floor(diffSecs / 3600)} ч.`;
-    if (diffSecs < 604800) return `${Math.floor(diffSecs / 86400)} дн.`;
-    return date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+    if (diffSecs < 60) return t('programs.justNow');
+    if (diffSecs < 3600) {
+      return `${Math.floor(diffSecs / 60)} ${t('common.min')}`;
+    }
+    if (diffSecs < 86400) {
+      return `${Math.floor(diffSecs / 3600)} ${t('todo.hourShort')}`;
+    }
+    if (diffSecs < 604800) {
+      return `${Math.floor(diffSecs / 86400)} ${t('programs.daysShort')}`;
+    }
+    return formatDate(iso, language);
   };
 
   const renderCommentItem = (item: CommentNode, depth = 0) => {
@@ -213,26 +175,25 @@ export const InstagramCommentsModal: React.FC<InstagramCommentsModalProps> = ({
     const isOwn = user?.id && item.user_id === user.id;
     const hasReplies = item.children && item.children.length > 0;
     const isExpanded = expandedReplies[item.id];
+    const authorDisplay = item.author_name || t('profile.athleteFallback');
 
     return (
       <div key={item.id} className="space-y-2">
-        <div className="flex items-start justify-between gap-3 group">
-          {/* Left Avatar */}
+        <div className="flex items-start justify-between gap-2.5">
           <AthleteAvatar
-            name={item.author_name}
+            name={authorDisplay}
             avatarUrl={item.avatar_url}
             size="sm"
             onClick={
               onOpenAthlete
                 ? () => {
                     onClose();
-                    onOpenAthlete(item.user_id, item.author_name, item.avatar_url);
+                    onOpenAthlete(item.user_id, authorDisplay, item.avatar_url);
                   }
                 : undefined
             }
           />
 
-          {/* Center: Author, text, and metadata */}
           <div className="flex-1 min-w-0 text-xs space-y-1">
             <div className="leading-relaxed">
               <span
@@ -240,36 +201,41 @@ export const InstagramCommentsModal: React.FC<InstagramCommentsModalProps> = ({
                   onOpenAthlete
                     ? () => {
                         onClose();
-                        onOpenAthlete(item.user_id, item.author_name, item.avatar_url);
+                        onOpenAthlete(item.user_id, authorDisplay, item.avatar_url);
                       }
                     : undefined
                 }
-                className="font-bold text-[#1E1B4B] mr-1.5 hover:text-[#6D28D9] hover:underline cursor-pointer"
+                className="font-bold text-[var(--text-primary)] mr-1.5 hover:text-[var(--accent-primary)] hover:underline cursor-pointer"
               >
-                {item.author_name || 'Атлет'}
+                {authorDisplay}
               </span>
               {isProgramAuthor && (
-                <span className="inline-flex items-center gap-0.5 text-[9px] font-bold bg-[#F0EFFE] text-[#6D28D9] border border-[#DDD6FE] px-1.5 py-0.2 rounded-full mr-1.5 align-middle">
+                <span className="inline-flex items-center gap-0.5 text-[10px] font-bold bg-[var(--accent-muted)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/30 px-1.5 py-0.5 rounded-full mr-1.5 align-middle">
                   <Shield className="w-2.5 h-2.5" />
-                  Автор
+                  <span>{t('programs.authorBadge')}</span>
                 </span>
               )}
-              <span className={`text-[#374151] break-words ${item.is_deleted ? 'italic text-[#94A3B8]' : ''}`}>
-                {item.content}
+              <span
+                className={`break-words ${
+                  item.is_deleted
+                    ? 'italic text-[var(--text-muted)]'
+                    : 'text-[var(--text-primary)]'
+                }`}
+              >
+                {item.is_deleted ? t('programs.commentDeletedText') : item.content}
               </span>
             </div>
 
-            {/* Subline: time, reply, delete */}
-            <div className="flex items-center gap-3 text-[11px] text-[#6B7280] font-medium">
-              <span>{formatShortTime(item.created_at)}</span>
+            <div className="flex items-center gap-3 text-[11px] text-[var(--text-secondary)] font-medium">
+              <span className="tabular-nums">{formatShortTime(item.created_at)}</span>
 
               {!item.is_deleted && (
                 <button
                   type="button"
-                  onClick={() => handleStartReply(item.id, item.author_name)}
-                  className="font-bold text-[#6D28D9] hover:text-[#4C1D95] transition-colors cursor-pointer"
+                  onClick={() => handleStartReply(item.id, authorDisplay)}
+                  className="font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
                 >
-                  Ответить
+                  {t('programs.replyBtn')}
                 </button>
               )}
 
@@ -277,35 +243,34 @@ export const InstagramCommentsModal: React.FC<InstagramCommentsModalProps> = ({
                 <button
                   type="button"
                   onClick={() => deleteCommentMutation.mutate(item.id)}
-                  className="text-[#94A3B8] hover:text-[#EF4444] transition-colors p-0.5 cursor-pointer"
+                  className="text-[var(--text-muted)] hover:text-[var(--status-err)] transition-colors p-0.5 cursor-pointer"
                   title={t('common.delete')}
+                  aria-label={t('common.delete')}
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>
               )}
             </div>
 
-            {/* Expand / Collapse Replies Button */}
             {hasReplies && (
               <button
                 type="button"
                 onClick={() => toggleExpand(item.id)}
-                className="flex items-center gap-2 pt-1 text-[11px] font-semibold text-[#6D28D9] hover:text-[#4C1D95] transition-colors cursor-pointer"
+                className="flex items-center gap-2 pt-1 text-[11px] font-semibold text-[var(--accent-primary)] hover:underline cursor-pointer"
               >
-                <div className="w-6 h-px bg-[#DDD6FE]" />
+                <div className="w-5 h-px bg-[var(--border-strong)]" />
                 <span>
                   {isExpanded
-                    ? 'Скрыть ответы'
-                    : `Посмотреть ответы (${item.children.length})`}
+                    ? t('programs.hideReplies')
+                    : t('programs.viewReplies', { count: item.children.length })}
                 </span>
               </button>
             )}
           </div>
         </div>
 
-        {/* Nested Replies */}
         {hasReplies && isExpanded && (
-          <div className="ml-7 pl-3 border-l-2 border-[#ECEAF6] space-y-3 pt-1">
+          <div className="ml-7 pl-3 border-l border-[var(--border-subtle)] space-y-3 pt-1">
             {item.children.map((child) => renderCommentItem(child, depth + 1))}
           </div>
         )}
@@ -320,36 +285,29 @@ export const InstagramCommentsModal: React.FC<InstagramCommentsModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       size="md"
-      title={
-        <div className="flex items-center gap-2">
-          <MessageCircle className="w-5 h-5 text-[#6D28D9]" />
-          <span className="font-bold text-[#1E1B4B] text-base">{t('programs.commentsCount')}</span>
-          <span className="text-xs font-mono bg-[#F0EFFE] text-[#6D28D9] border border-[#DDD6FE] px-2 py-0.5 rounded-full font-bold">
-            {comments.length}
-          </span>
-        </div>
-      }
+      title={`${t('programs.commentsCount')} (${comments.length})`}
       subtitle={programTitle}
     >
-      <div className="flex flex-col h-[65vh] max-h-[580px] -mx-4 -mb-4">
-        {/* Comments Feed Area */}
-        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4 scrollbar-thin">
+      <div className="flex flex-col h-[60vh] max-h-[540px] -mx-4 -mb-4">
+        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
           {isLoading ? (
-            <div className="space-y-3 py-4">
-              {[1, 2, 3, 4].map((i) => (
+            <div className="space-y-3 py-3">
+              {[1, 2, 3].map((i) => (
                 <div key={i} className="flex items-center gap-3 animate-pulse">
-                  <div className="w-8 h-8 rounded-full bg-[#ECEAF6]" />
+                  <div className="w-8 h-8 rounded-full bg-[var(--bg-well)]" />
                   <div className="flex-1 space-y-1.5">
-                    <div className="h-3 bg-[#ECEAF6] rounded w-1/4" />
-                    <div className="h-3 bg-[#ECEAF6] rounded w-3/4" />
+                    <div className="h-3 bg-[var(--bg-well)] rounded w-1/4" />
+                    <div className="h-3 bg-[var(--bg-well)] rounded w-3/4" />
                   </div>
                 </div>
               ))}
             </div>
           ) : commentTree.length === 0 ? (
-            <div className="text-center py-16 space-y-2 text-[#6B7280]">
-              <MessageCircle className="w-10 h-10 mx-auto text-[#C4B5FD]" />
-              <div className="text-xs font-bold text-[#1E1B4B]">{t('programs.noCommentsYet') || 'Пока нет комментариев'}</div>
+            <div className="text-center py-12 space-y-2 text-[var(--text-secondary)]">
+              <MessageCircle className="w-8 h-8 mx-auto text-[var(--text-muted)]" />
+              <div className="text-xs font-semibold text-[var(--text-primary)]">
+                {t('programs.noCommentsYet')}
+              </div>
             </div>
           ) : (
             commentTree.map((item) => renderCommentItem(item, 0))
@@ -357,34 +315,36 @@ export const InstagramCommentsModal: React.FC<InstagramCommentsModalProps> = ({
         </div>
 
         {/* Sticky Comment Input Bar */}
-        <div className="border-t border-[#ECEAF6] bg-[#F8F7FC] p-3 space-y-2">
-          {/* Quick Emojis */}
-          <div className="flex items-center justify-between px-1">
-            <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-0.5">
-              {QUICK_EMOJIS.map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={() => handleAddEmoji(emoji)}
-                  className="text-base hover:scale-125 transition-transform cursor-pointer"
-                >
-                  {emoji}
-                </button>
-              ))}
+        <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 space-y-2">
+          {networkError && (
+            <div className="p-2.5 rounded-[10px] bg-[var(--status-err-bg)] border border-[var(--status-err)]/30 text-xs text-[var(--status-err)] flex items-center gap-2">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{networkError}</span>
             </div>
+          )}
+
+          <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-0.5">
+            {QUICK_EMOJIS.map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                onClick={() => handleAddEmoji(emoji)}
+                className="text-base hover:scale-110 transition-transform cursor-pointer px-1"
+              >
+                {emoji}
+              </button>
+            ))}
           </div>
 
-          {/* Replying To Banner */}
           {replyingTo && (
-            <div className="flex items-center justify-between bg-[#F0EFFE] px-3 py-1 rounded-lg text-xs text-[#1E1B4B] border border-[#DDD6FE]">
-              <span className="flex items-center gap-1.5">
-                <span className="text-[#6B7280]">→</span>
-                <span className="font-bold text-[#6D28D9]">@{replyingTo.author_name}</span>
+            <div className="flex items-center justify-between bg-[var(--bg-well)] px-3 py-1.5 rounded-[8px] text-xs text-[var(--text-primary)] border border-[var(--border-subtle)]">
+              <span className="truncate">
+                → <strong className="text-[var(--accent-primary)]">@{replyingTo.author_name}</strong>
               </span>
               <button
                 type="button"
                 onClick={() => setReplyingTo(null)}
-                className="text-[#6B7280] hover:text-[#1E1B4B] p-0.5 cursor-pointer"
+                className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] p-0.5 cursor-pointer"
                 title={t('common.cancel')}
               >
                 <X className="w-3.5 h-3.5" />
@@ -392,7 +352,6 @@ export const InstagramCommentsModal: React.FC<InstagramCommentsModalProps> = ({
             </div>
           )}
 
-          {/* Input Row */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -401,10 +360,10 @@ export const InstagramCommentsModal: React.FC<InstagramCommentsModalProps> = ({
             className="flex items-center gap-2"
           >
             <AthleteAvatar
-              name={user?.display_name || 'А'}
+              name={user?.display_name || t('profile.athleteFallback')}
               avatarUrl={user?.avatar_url}
               size="xs"
-              className="w-7 h-7"
+              className="w-8 h-8 shrink-0"
             />
 
             <input
@@ -415,21 +374,17 @@ export const InstagramCommentsModal: React.FC<InstagramCommentsModalProps> = ({
               placeholder={
                 replyingTo
                   ? `@${replyingTo.author_name}...`
-                  : t('programs.commentPlaceholder') || 'Написать комментарий...'
+                  : t('programs.commentPlaceholder')
               }
-              className="flex-1 bg-white border border-[#E2E0F0] rounded-full px-4 py-2 text-xs text-[#1E1B4B] placeholder-[#94A3B8] focus:outline-none focus:border-[#6D28D9] transition-colors"
+              className="flex-1 h-10 bg-[var(--bg-well)] border border-[var(--border-subtle)] rounded-full px-3.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)] transition-colors"
             />
 
             <button
               type="submit"
               disabled={!commentText.trim() || postCommentMutation.isPending}
-              className={`text-xs font-bold px-3 py-2 rounded-full transition-all cursor-pointer ${
-                commentText.trim() && !postCommentMutation.isPending
-                  ? 'text-[#6D28D9] hover:text-[#4C1D95]'
-                  : 'text-[#94A3B8] cursor-not-allowed'
-              }`}
+              className="h-10 px-3.5 rounded-full bg-[var(--cta-bg)] text-[var(--cta-fg)] disabled:opacity-40 text-xs font-bold transition-opacity cursor-pointer"
             >
-              {postCommentMutation.isPending ? '...' : t('common.save') || 'OK'}
+              {t('programs.sendComment')}
             </button>
           </form>
         </div>

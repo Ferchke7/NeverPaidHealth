@@ -9,6 +9,10 @@ export type SEOPageKey =
   | 'todo'
   | 'progress'
   | 'programs'
+  | 'history'
+  | 'body'
+  | 'profile'
+  | 'more'
   | 'login';
 
 export interface PageSEOProps {

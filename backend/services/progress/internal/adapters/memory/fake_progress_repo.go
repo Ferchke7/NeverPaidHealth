@@ -44,10 +44,12 @@ func (r *FakeProgressRepo) GetByName(_ context.Context, userID uuid.UUID, exerci
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	target := strings.ToLower(strings.TrimSpace(exerciseName))
+	targetNorm := record.NormalizeExerciseName(exerciseName)
+	targetRaw := strings.ToLower(strings.TrimSpace(exerciseName))
 	for _, rb := range r.records {
 		if rb.UserID() == userID {
-			if strings.EqualFold(strings.TrimSpace(rb.ExerciseName()), target) {
+			if strings.EqualFold(strings.TrimSpace(rb.ExerciseName()), targetRaw) ||
+				(targetNorm != "" && record.NormalizeExerciseName(rb.ExerciseName()) == targetNorm) {
 				return rb, nil
 			}
 		}

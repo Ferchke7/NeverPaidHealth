@@ -2,11 +2,13 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/google/uuid"
 	"github.com/neverpaidhealth/backend/pkg/httpx"
 	"github.com/neverpaidhealth/backend/services/training/internal/application/command"
+	"github.com/neverpaidhealth/backend/services/training/internal/domain/program"
 )
 
 func (h *Handler) handleListPrograms(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
@@ -82,6 +84,14 @@ func (h *Handler) handleUpdateProgram(w http.ResponseWriter, r *http.Request, us
 	in.UserID = userID
 	p, err := h.createProgramCmd.Handle(r.Context(), in)
 	if err != nil {
+		if errors.Is(err, program.ErrProgramNotFound) {
+			httpx.WriteProblem(w, http.StatusNotFound, "Not Found", "Program not found", "ERR_NOT_FOUND")
+			return
+		}
+		if errors.Is(err, program.ErrUnauthorizedProgramEdit) {
+			httpx.WriteProblem(w, http.StatusForbidden, "Forbidden", err.Error(), "ERR_FORBIDDEN")
+			return
+		}
 		httpx.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), "ERR_UPDATE_PROGRAM")
 		return
 	}
@@ -182,6 +192,77 @@ func (h *Handler) handleSetActiveProgram(w http.ResponseWriter, r *http.Request,
 	}
 
 	w.WriteHeader(http.StatusOK)
+}
+
+func (h *Handler) handleDeactivateActiveProgram(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
+	if err := h.setActiveProgramCmd.Deactivate(r.Context(), userID); err != nil {
+		httpx.WriteProblem(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), "ERR_DEACTIVATE_PROGRAM")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) handleSetActiveProgramDay(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
+	var req setActiveProgramDayReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httpx.WriteProblem(w, http.StatusBadRequest, "Bad Request", "Invalid JSON body", "ERR_BAD_JSON")
+		return
+	}
+
+	dayIdx := -1
+	if req.DayIndex != nil {
+		dayIdx = *req.DayIndex
+	} else if req.CurrentDayIndex != nil {
+		dayIdx = *req.CurrentDayIndex
+	}
+	if dayIdx < 0 {
+		httpx.WriteProblem(w, http.StatusBadRequest, "Bad Request", "day_index must be >= 0", "ERR_INVALID_DAY_INDEX")
+		return
+	}
+
+	up, p, err := h.setActiveProgramCmd.SetDayIndex(r.Context(), userID, dayIdx)
+	if err != nil {
+		if errors.Is(err, program.ErrUserProgramNotFound) {
+			httpx.WriteProblem(w, http.StatusNotFound, "Not Found", "No active program found", "ERR_NOT_FOUND")
+			return
+		}
+		httpx.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), "ERR_SET_ACTIVE_DAY")
+		return
+	}
+
+	if p == nil && h.programQueries != nil {
+		p, _ = h.programQueries.GetProgramByID(r.Context(), up.ProgramID())
+	}
+	res := map[string]any{
+		"user_program": mapUserProgramDTO(up),
+	}
+	if p != nil {
+		res["program"] = mapProgramDTO(p)
+	}
+	httpx.WriteJSON(w, http.StatusOK, res)
+}
+
+func (h *Handler) handleAdvanceActiveProgramDay(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
+	up, p, err := h.setActiveProgramCmd.AdvanceDay(r.Context(), userID)
+	if err != nil {
+		if errors.Is(err, program.ErrUserProgramNotFound) {
+			httpx.WriteProblem(w, http.StatusNotFound, "Not Found", "No active program found", "ERR_NOT_FOUND")
+			return
+		}
+		httpx.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), "ERR_ADVANCE_ACTIVE_DAY")
+		return
+	}
+
+	if p == nil && h.programQueries != nil {
+		p, _ = h.programQueries.GetProgramByID(r.Context(), up.ProgramID())
+	}
+	res := map[string]any{
+		"user_program": mapUserProgramDTO(up),
+	}
+	if p != nil {
+		res["program"] = mapProgramDTO(p)
+	}
+	httpx.WriteJSON(w, http.StatusOK, res)
 }
 
 func (h *Handler) handleListInstalledPrograms(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {

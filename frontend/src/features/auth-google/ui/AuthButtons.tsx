@@ -4,6 +4,8 @@ import { useAuthStore } from '../../../entities/user/model/authStore.ts';
 import { AuthResponse } from '../../../entities/user/model/types.ts';
 import { ENV } from '../../../shared/config/env.ts';
 import { useTranslation } from '../../../shared/lib/i18n/i18n.ts';
+import { useThemeStore } from '../../../shared/lib/theme/themeStore.ts';
+import { Button } from '../../../shared/ui/button.tsx';
 
 declare global {
   interface Window {
@@ -37,6 +39,7 @@ declare global {
 export const GoogleSignInButton: React.FC = () => {
   const setAuth = useAuthStore((s) => s.setAuth);
   const { t } = useTranslation();
+  const theme = useThemeStore((s) => s.theme);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const googleBtnRef = useRef<HTMLDivElement>(null);
@@ -44,22 +47,8 @@ export const GoogleSignInButton: React.FC = () => {
   useEffect(() => {
     if (!ENV.GOOGLE_CLIENT_ID) return;
 
-    const existingScript = document.getElementById('google-gsi-client');
-    if (!existingScript) {
-      const script = document.createElement('script');
-      script.id = 'google-gsi-client';
-      script.src = 'https://accounts.google.com/gsi/client';
-      script.async = true;
-      script.defer = true;
-      script.onload = initGoogle;
-      document.body.appendChild(script);
-    } else if (window.google) {
-      initGoogle();
-    }
-
-    function initGoogle() {
-      if (!window.google || !ENV.GOOGLE_CLIENT_ID) return;
-
+    const renderGsiButton = () => {
+      if (!window.google || !ENV.GOOGLE_CLIENT_ID || !googleBtnRef.current) return;
       try {
         window.google.accounts.id.initialize({
           client_id: ENV.GOOGLE_CLIENT_ID,
@@ -71,9 +60,9 @@ export const GoogleSignInButton: React.FC = () => {
                 method: 'POST',
                 body: JSON.stringify({ id_token: response.credential }),
               });
-              setAuth(res.access_token, res.user);
+              setAuth(res.access_token, res.user, 'google');
             } catch (err: unknown) {
-              setError(err instanceof Error ? err.message : 'Google authentication failed');
+              setError(err instanceof Error ? err.message : t('auth.googleFailed'));
             } finally {
               setLoading(false);
             }
@@ -82,67 +71,86 @@ export const GoogleSignInButton: React.FC = () => {
           cancel_on_tap_outside: true,
         });
 
-        if (googleBtnRef.current) {
-          googleBtnRef.current.innerHTML = '';
-          window.google.accounts.id.renderButton(googleBtnRef.current, {
-            theme: 'outline',
-            size: 'large',
-            width: '100%',
-            text: 'continue_with',
-            shape: 'pill',
-          });
-        }
+        // Google GSI requires an integer pixel width (not percentage strings!)
+        const containerWidth = Math.floor(googleBtnRef.current.getBoundingClientRect().width || 280);
+        const safeWidth = Math.min(400, Math.max(220, containerWidth));
+
+        googleBtnRef.current.innerHTML = '';
+        window.google.accounts.id.renderButton(googleBtnRef.current, {
+          theme: theme === 'dark' ? 'filled_black' : 'outline',
+          size: 'large',
+          width: safeWidth,
+          text: 'continue_with',
+          shape: 'rectangular',
+        });
       } catch (e) {
         console.warn('Google GSI init failed:', e);
       }
+    };
+
+    const existingScript = document.getElementById('google-gsi-client');
+    if (!existingScript) {
+      const script = document.createElement('script');
+      script.id = 'google-gsi-client';
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      script.onload = renderGsiButton;
+      document.body.appendChild(script);
+    } else if (window.google) {
+      renderGsiButton();
     }
-  }, [setAuth]);
+
+    const onResize = () => renderGsiButton();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [setAuth, theme, t]);
 
   const handleManualClick = () => {
     if (!ENV.GOOGLE_CLIENT_ID) {
-      setError('Google Client ID is not configured yet.');
+      setError(t('auth.googleClientMissing'));
       return;
     }
 
     if (window.google) {
       window.google.accounts.id.prompt();
     } else {
-      setError('Google Sign-In SDK is loading. Please try again in a moment.');
+      setError(t('auth.googleSdkLoading'));
     }
   };
 
-  const buttonText = loading
-    ? t('auth.signingIn') || 'Входим…'
-    : t('auth.continueWithGoogleBtn') || 'Продолжить с Google';
+  const buttonText = loading ? t('auth.signingIn') : t('auth.continueWithGoogleBtn');
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 w-full">
       {ENV.GOOGLE_CLIENT_ID ? (
-        <div ref={googleBtnRef} className="w-full flex justify-center min-h-[44px]">
-          <button
-            type="button"
-            className="w-full h-[46px] flex items-center justify-center gap-2.5 bg-gradient-to-r from-[#8B5CF6] to-[#6D28D9] hover:from-[#7C3AED] hover:to-[#5B21B6] text-white rounded-[14px] px-4 font-semibold text-[14px] shadow-[0_8px_18px_rgba(109,40,217,0.24)] transition-all disabled:opacity-60 cursor-pointer"
+        <div ref={googleBtnRef} className="w-full flex justify-center min-h-[48px] overflow-hidden">
+          <Button
+            variant="primary"
+            size="lg"
+            className="w-full"
             onClick={handleManualClick}
-            disabled={loading}
+            isLoading={loading}
           >
             <GoogleIcon />
             <span>{buttonText}</span>
-          </button>
+          </Button>
         </div>
       ) : (
-        <button
-          type="button"
-          className="w-full h-[46px] flex items-center justify-center gap-2.5 bg-gradient-to-r from-[#8B5CF6] to-[#6D28D9] hover:from-[#7C3AED] hover:to-[#5B21B6] text-white rounded-[14px] px-4 font-semibold text-[14px] shadow-[0_8px_18px_rgba(109,40,217,0.24)] transition-all disabled:opacity-60 cursor-pointer"
+        <Button
+          variant="primary"
+          size="lg"
+          className="w-full"
           onClick={handleManualClick}
-          disabled={loading}
+          isLoading={loading}
         >
           <GoogleIcon />
           <span>{buttonText}</span>
-        </button>
+        </Button>
       )}
 
       {error && (
-        <div className="bg-rose-50 border border-rose-200 rounded-[12px] px-4 py-3 text-[13px] text-rose-700 font-medium">
+        <div className="bg-[var(--status-err-bg)] rounded-[12px] px-3.5 py-2.5 text-[13px] text-[var(--status-err)] font-medium">
           {error}
         </div>
       )}

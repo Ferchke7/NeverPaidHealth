@@ -2,6 +2,9 @@ openapi: 3.1.0
 info:
   title: AI Strength Coach API
   version: 1.0.0
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
   description: >
     Intelligent AI-driven Strength Coach microservice for NeverPaidHealth.
     Provides real-time Central Nervous System (CNS) readiness scoring, progressive overload recommendations,
@@ -285,8 +288,8 @@ components:
       properties:
         role:
           type: string
-          enum: [user, coach]
-          example: "user"
+          enum: [user, coach, assistant]
+          example: "coach"
         content:
           type: string
           example: "What is the optimal rest interval between heavy squat sets?"

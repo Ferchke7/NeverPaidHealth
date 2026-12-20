@@ -78,7 +78,19 @@ func (h *LogBodyMeasurementHandler) Handle(ctx context.Context, in LogBodyMeasur
 		return existing, nil
 	}
 
-	newLog, err := body.NewBodyLog(in.UserID, in.LogDate, weightVO, bodyFatVO, circumferences, in.HeightCm, now)
+	effectiveHeight := in.HeightCm
+	if effectiveHeight == nil {
+		if priorLogs, listErr := h.repo.ListAll(ctx, in.UserID); listErr == nil {
+			for i := len(priorLogs) - 1; i >= 0; i-- {
+				if hCm := priorLogs[i].HeightCm(); hCm != nil {
+					effectiveHeight = hCm
+					break
+				}
+			}
+		}
+	}
+
+	newLog, err := body.NewBodyLog(in.UserID, in.LogDate, weightVO, bodyFatVO, circumferences, effectiveHeight, now)
 	if err != nil {
 		return nil, err
 	}

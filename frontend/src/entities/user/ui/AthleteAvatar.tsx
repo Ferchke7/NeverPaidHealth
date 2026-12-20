@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from '../../../shared/lib/i18n/i18n.ts';
 
 export interface AthleteAvatarProps {
   name?: string;
@@ -18,19 +19,21 @@ const SIZE_CLASSES = {
 };
 
 export const AthleteAvatar: React.FC<AthleteAvatarProps> = ({
-  name = 'Атлет',
+  name,
   avatarUrl,
   size = 'md',
   className = '',
   onClick,
   title,
 }) => {
+  const { t } = useTranslation();
   const [imgError, setImgError] = useState(false);
+  const resolvedName = (name && name.trim()) || t('profile.athleteFallback');
   const sizeClass = SIZE_CLASSES[size] || SIZE_CLASSES.md;
-  const initial = (name.trim()[0] || 'А').toUpperCase();
+  const initial = (resolvedName.trim()[0] || 'A').toUpperCase();
   const isClickable = !!onClick;
   const cursorClass = isClickable
-    ? 'cursor-pointer hover:border-[#7C3AED] transition-colors'
+    ? 'cursor-pointer hover:border-[var(--accent-primary)] transition-colors'
     : '';
 
   const cleanUrl = avatarUrl && !imgError && avatarUrl.trim() !== '' ? avatarUrl.trim() : null;
@@ -38,13 +41,13 @@ export const AthleteAvatar: React.FC<AthleteAvatarProps> = ({
   return (
     <div
       onClick={onClick}
-      title={title || name}
-      className={`relative shrink-0 rounded-full select-none overflow-hidden flex items-center justify-center font-bold text-[#6D28D9] bg-[#EDE9FE] border border-[#DDD6FE] ${sizeClass} ${cursorClass} ${className}`}
+      title={title || resolvedName}
+      className={`relative shrink-0 rounded-full select-none overflow-hidden flex items-center justify-center font-bold text-[var(--accent-primary)] bg-[var(--bg-well)] border border-[var(--border-subtle)] ${sizeClass} ${cursorClass} ${className}`}
     >
       {cleanUrl ? (
         <img
           src={cleanUrl}
-          alt={name}
+          alt={resolvedName}
           referrerPolicy="no-referrer"
           onError={() => setImgError(true)}
           className="w-full h-full object-cover rounded-full"

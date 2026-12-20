@@ -114,3 +114,77 @@ func TestProgress_DuplicateEvent_IsIdempotent(t *testing.T) {
 		t.Errorf("expected idempotent handling with same count %d, got %d", count1, count2)
 	}
 }
+
+func TestProgress_SkipsWarmupAndCardio_AndNormalizesExerciseNames(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewFakeProgressRepo()
+	h := handler.NewOnWorkoutFinishedHandler(repo, repo, repo)
+	userID := uuid.New()
+	now := time.Now().UTC()
+
+	pullID1 := uuid.New()
+	pullID2 := uuid.New()
+	treadmillID := uuid.MustParse("91000000-0000-0000-0000-000000000001")
+
+	// Session 1: "Weighted Pull-Up" 20kg x 5 working + 40kg x 5 warmup + Treadmill cardio
+	ev1 := handler.WorkoutFinishedEvent{
+		EventID:    uuid.New(),
+		OccurredAt: now,
+		UserID:     userID,
+		WorkoutID:  uuid.New(),
+		Exercises: []handler.WorkoutEventExercise{
+			{
+				ExerciseID:      pullID1,
+				ExerciseName:    "Weighted Pull-Up",
+				MeasurementType: "bodyweight_reps",
+				Sets: []handler.WorkoutEventSet{
+					{SetType: "warmup", WeightKg: 40, Reps: 5, Completed: true},
+					{SetType: "normal", WeightKg: 20, Reps: 5, Completed: true},
+				},
+			},
+			{
+				ExerciseID:      treadmillID,
+				ExerciseName:    "Treadmill Running",
+				MeasurementType: "distance_duration",
+				Sets: []handler.WorkoutEventSet{
+					{SetType: "normal", WeightKg: 15, Reps: 600, Completed: true},
+				},
+			},
+		},
+	}
+	if err := h.Handle(ctx, ev1); err != nil {
+		t.Fatalf("ev1 failed: %v", err)
+	}
+
+	// Session 2: "Weighted Pull Up" (without hyphen, different custom UUID) 25kg x 5
+	ev2 := handler.WorkoutFinishedEvent{
+		EventID:    uuid.New(),
+		OccurredAt: now.Add(24 * time.Hour),
+		UserID:     userID,
+		WorkoutID:  uuid.New(),
+		Exercises: []handler.WorkoutEventExercise{
+			{
+				ExerciseID:      pullID2,
+				ExerciseName:    "Weighted Pull Up",
+				MeasurementType: "bodyweight_reps",
+				Sets: []handler.WorkoutEventSet{
+					{SetType: "normal", WeightKg: 25, Reps: 5, Completed: true},
+				},
+			},
+		},
+	}
+	if err := h.Handle(ctx, ev2); err != nil {
+		t.Fatalf("ev2 failed: %v", err)
+	}
+
+	books, err := repo.ListByUser(ctx, userID)
+	if err != nil {
+		t.Fatalf("ListByUser failed: %v", err)
+	}
+	if len(books) != 1 {
+		t.Fatalf("expected exactly 1 merged strength record book (cardio excluded, name normalized), got %d", len(books))
+	}
+	if books[0].BestWeightKg() != 25.0 {
+		t.Errorf("expected best weight 25.0 kg (40kg warmup ignored), got %f", books[0].BestWeightKg())
+	}
+}

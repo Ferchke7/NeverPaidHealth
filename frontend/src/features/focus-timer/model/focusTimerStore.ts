@@ -4,8 +4,7 @@ import { apiClient } from '../../../shared/api/client.ts';
 import { TodoCategory } from '../../../entities/todo/model/types.ts';
 import { t } from '../../../shared/lib/i18n/i18n.ts';
 import { toLocalDateKey } from '../../../shared/lib/dates.ts';
-import { queryClient } from '../../../app/providers/QueryProvider.tsx';
-import { invalidateTodoQueries } from '../../../entities/todo/api/todoQueries.ts';
+import { todoStorage } from '../../../entities/todo/api/todoStorage.ts';
 import {
   playFocusChimeSound,
   playFocusStartCue,
@@ -287,10 +286,23 @@ export const useFocusTimerStore = create<FocusTimerState>()(
         if (mode === 'stopwatch') initialRemaining = 0;
 
         const now = Date.now();
+        const segmentElapsed =
+          state.isRunning && state.currentSegmentStartedAt
+            ? Math.max(0, Math.round((now - state.currentSegmentStartedAt) / 1000))
+            : 0;
+        const isWorkSegment =
+          state.mode === 'stopwatch' || state.mode === 'target_timer' || state.pomodoroPhase === 'work';
+        const nextAccumulated = isWorkSegment
+          ? state.accumulatedWorkSeconds + segmentElapsed
+          : state.accumulatedWorkSeconds;
+
         set({
           mode,
           pomodoroPhase: 'work',
           secondsRemaining: initialRemaining,
+          accumulatedWorkSeconds: nextAccumulated,
+          secondsElapsedTotal: nextAccumulated,
+          currentSegmentStartedAt: state.isRunning ? now : null,
           targetEndTime: state.isRunning && mode !== 'stopwatch' ? now + initialRemaining * 1000 : null,
         });
       },
@@ -625,11 +637,32 @@ export const useFocusTimerStore = create<FocusTimerState>()(
             mark_completed: markCompleted,
             date: localDate,
           });
-          // Immediately invalidate and refresh all todo schedule queries!
-          invalidateTodoQueries(queryClient);
+          todoStorage.recordLocalFocusSession({
+            todoId: normalizedTodoId,
+            taskTitle: state.taskTitle,
+            category: state.category,
+            durationMinutes: durationMins,
+            sessionType: state.mode,
+            notes,
+            markCompleted,
+            date: localDate,
+          });
         } catch (err) {
-          console.error('Failed logging focus session:', err);
-          throw err;
+          console.warn('Offline or network error logging focus session, saved locally:', err);
+          todoStorage.recordLocalFocusSession({
+            todoId: normalizedTodoId,
+            taskTitle: state.taskTitle,
+            category: state.category,
+            durationMinutes: durationMins,
+            sessionType: state.mode,
+            notes,
+            markCompleted,
+            date: localDate,
+          });
+        }
+
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+          window.dispatchEvent(new CustomEvent('np:todo-invalidate'));
         }
 
         playTaskCompleteSound();

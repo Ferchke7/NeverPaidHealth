@@ -5,17 +5,14 @@ export type ThemeMode = 'light' | 'dark';
 const THEME_STORAGE_KEY = 'duda_theme_v1';
 
 const getInitialTheme = (): ThemeMode => {
-  if (typeof window === 'undefined') return 'light';
+  if (typeof window === 'undefined') return 'dark';
   try {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
     if (saved === 'dark' || saved === 'light') return saved;
-    if (window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
-      return 'dark';
-    }
   } catch {
     // Ignore storage read errors
   }
-  return 'light';
+  return 'dark';
 };
 
 export const applyThemeToDocument = (theme: ThemeMode): void => {
@@ -29,7 +26,7 @@ export const applyThemeToDocument = (theme: ThemeMode): void => {
   }
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.setAttribute('content', theme === 'dark' ? '#090812' : '#3B0CA3');
+    metaTheme.setAttribute('content', theme === 'dark' ? '#101114' : '#FAFAFC');
   }
 };
 

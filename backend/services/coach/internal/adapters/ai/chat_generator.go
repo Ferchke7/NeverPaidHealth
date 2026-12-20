@@ -43,7 +43,7 @@ func (p *CompositeAIProvider) callGemini(ctx context.Context, req coach.ChatRequ
 	}
 	for _, h := range history {
 		role := "user"
-		if h.Role == "coach" {
+		if h.Role == "coach" || h.Role == "assistant" || h.Role == "model" {
 			role = "model"
 		}
 		parts := make([]geminiPart, 0)

@@ -48,22 +48,40 @@ export function loadProgramOverrides(): Record<string, Program> {
 export function serializeWorkoutExercisesForApi(
   exercises: ActiveWorkout['exercises']
 ) {
-  return (exercises || []).map((ex) => ({
-    exercise_id: ensureValidUuid(ex.exerciseId, ex.exerciseName),
-    exercise_name: ex.exerciseName,
-    measurement_type: ex.measurementType || 'weight_reps',
-    notes: ex.notes || '',
-    sets: (ex.sets || []).map((s, idx) => ({
-      id: ensureValidUuid(s.id, `${ex.exerciseId}-${idx}`),
-      set_number: s.setNumber || idx + 1,
-      set_type: s.setType || 'normal',
-      weight_kg: Number(s.weightKg) || 0,
-      reps: Number(s.reps) || 0,
-      rpe: s.rpe,
-      duration_seconds: s.durationSeconds,
-      completed: Boolean(s.completed),
-    })),
-  }));
+  return (exercises || []).map((ex) => {
+    const mType = ex.measurementType || 'weight_reps';
+    return {
+      exercise_id: ensureValidUuid(ex.exerciseId, ex.exerciseName),
+      exercise_name: ex.exerciseName,
+      measurement_type: mType,
+      notes: ex.notes || '',
+      sets: (ex.sets || []).map((s, idx) => {
+        const isDist = mType === 'distance_duration';
+        const isDur = mType === 'duration';
+        const weightVal = isDur
+          ? 0
+          : isDist
+            ? Number(s.distanceKm ?? s.weightKg) || 0
+            : Number(s.weightKg) || 0;
+        const repsVal = isDur
+          ? 0
+          : isDist
+            ? Math.max(0, Math.round((Number(s.durationSeconds) || 0) / 60) || Number(s.reps) || 0)
+            : Number(s.reps) || 0;
+
+        return {
+          id: ensureValidUuid(s.id, `${ex.exerciseId}-${idx}`),
+          set_number: s.setNumber || idx + 1,
+          set_type: s.setType || 'normal',
+          weight_kg: weightVal,
+          reps: repsVal,
+          rpe: s.rpe,
+          duration_seconds: s.durationSeconds,
+          completed: Boolean(s.completed),
+        };
+      }),
+    };
+  });
 }
 
 export function saveProgramOverride(program: Program, aliasId?: string, fromServer = false): void {
@@ -72,6 +90,7 @@ export function saveProgramOverride(program: Program, aliasId?: string, fromServ
     const map = loadProgramOverrides();
     const record: Program = {
       ...program,
+      is_public: false,
       updated_at: fromServer
         ? program.updated_at || new Date().toISOString()
         : new Date().toISOString(),
@@ -130,6 +149,10 @@ export function applyProgramOverride(
   return program;
 }
 
+/**
+ * Maps workout exercises back to a ProgramDay or Routine WITHOUT overwriting prescribed rep ranges!
+ * Normal workout logging (e.g. performing 8 reps on an 8–12 exercise) MUST preserve `8–12`.
+ */
 export function mapWorkoutExercisesToProgramDay(
   workout: ActiveWorkout,
   existingDayExercises: ProgramDayExercise[] = []
@@ -141,20 +164,17 @@ export function mapWorkoutExercisesToProgramDay(
         p.exercise_name?.toLowerCase().trim() === ex.exerciseName?.toLowerCase().trim()
     );
     const workingSets = ex.sets.filter((s) => s.setType !== 'warmup');
-    const targetSets = Math.max(1, workingSets.length || ex.sets.length || prevMatch?.target_sets || 3);
+    const targetSets = Math.max(
+      1,
+      workingSets.length || prevMatch?.target_sets || ex.sets.length || 3
+    );
 
-    const repValues = (workingSets.length > 0 ? workingSets : ex.sets)
-      .map((s) => Number(s.reps) || 0)
-      .filter((r) => r > 0);
+    const prescribedMin = prevMatch?.target_reps_min ?? ex.targetRepsMin;
+    const prescribedMax = prevMatch?.target_reps_max ?? ex.targetRepsMax;
 
-    const minReps =
-      repValues.length > 0
-        ? Math.min(...repValues)
-        : ex.targetRepsMin || prevMatch?.target_reps_min || 8;
+    const minReps = prescribedMin && prescribedMin > 0 ? prescribedMin : 8;
     const maxReps =
-      repValues.length > 0
-        ? Math.max(...repValues)
-        : ex.targetRepsMax || prevMatch?.target_reps_max || Math.max(minReps, 12);
+      prescribedMax && prescribedMax > 0 ? Math.max(minReps, prescribedMax) : Math.max(minReps, 12);
 
     return {
       exercise_id: ensureValidUuid(ex.exerciseId, ex.exerciseName),
@@ -162,7 +182,7 @@ export function mapWorkoutExercisesToProgramDay(
       order_index: idx,
       target_sets: targetSets,
       target_reps_min: minReps,
-      target_reps_max: Math.max(minReps, maxReps),
+      target_reps_max: maxReps,
     };
   });
 }
@@ -178,7 +198,6 @@ function resolveDayToUpdate(program: Program, workout: ActiveWorkout): number {
     if (byIndex >= 0 && byIndex < days.length) return byIndex;
   }
 
-  // Fallback: match by workout title "${program.name} - ${day.name}"
   const workoutTitle = (workout.name || '').toLowerCase().trim();
   for (let i = 0; i < days.length; i++) {
     const dayName = (days[i].name || '').toLowerCase().trim();
@@ -261,15 +280,18 @@ async function executeSync(
           programId: resolveAliasedId(programForkAliases, inputWorkout.programId),
         };
 
-  // 1. Sync Routine in-place via PUT /routines/{id} (forks at most once if starting from a system routine)
+  // 1. Sync Routine in-place via PUT /routines/{id}
   if (workout.routineId) {
     const effectiveRoutineId = workout.routineId;
+    const cachedRoutines = queryClient.getQueryData<RoutineLike[]>(['routines']) || [];
+    const matchedRoutine = cachedRoutines.find((r) => r.id === effectiveRoutineId);
+
     try {
       const savedRoutine = await apiClient<RoutineLike>(`/routines/${effectiveRoutineId}`, {
         method: 'PUT',
         body: JSON.stringify({
           name: workout.name,
-          exercises: mapWorkoutExercisesToProgramDay(workout),
+          exercises: mapWorkoutExercisesToProgramDay(workout, matchedRoutine?.exercises || []),
         }),
       });
 
@@ -298,7 +320,7 @@ async function executeSync(
     }
   }
 
-  // 2. Find target Program (by workout.programId or matching activeProgram / installedPrograms)
+  // 2. Find target Program
   const activeData = queryClient.getQueryData<ActiveProgramResponse>(['programs', 'active']);
   const installedList = queryClient.getQueryData<InstalledProgramItem[]>(['programs', 'installed']) || [];
   const overrides = loadProgramOverrides();
@@ -311,7 +333,9 @@ async function executeSync(
     }
     if (!targetProgram) {
       const foundInstalled = installedList.find(
-        (item) => item.program?.id === workout.programId || item.user_program?.program_id === workout.programId
+        (item) =>
+          item.program?.id === workout.programId ||
+          item.user_program?.program_id === workout.programId
       );
       if (foundInstalled?.program) {
         targetProgram = applyProgramOverride(foundInstalled.program);
@@ -330,7 +354,6 @@ async function executeSync(
     }
   }
 
-  // Fallback: if workout.programId wasn't set, check if workout name starts with activeProgram.name
   if (!targetProgram && activeData?.program) {
     const activeProg = applyProgramOverride(activeData.program);
     if (
@@ -367,12 +390,13 @@ async function executeSync(
         }
   );
 
+  // Personal forked copies from workout auto-sync MUST ALWAYS have `is_public: false`!
   const updatedProgram: Program = {
     ...targetProgram,
+    is_public: false,
     days: updatedDays,
   };
 
-  // Immediately persist local override & update React Query caches for instant UI feedback
   const originalProgramId = targetProgram.id;
   saveProgramOverride(updatedProgram, originalProgramId);
 
@@ -406,7 +430,7 @@ async function executeSync(
     });
   });
 
-  // Persist to backend via PUT /programs/{id} (forks into personal program if needed)
+  // Persist to backend via PUT /programs/{id} — strictly `is_public: false`!
   try {
     const payload = {
       name: updatedProgram.name,
@@ -414,7 +438,8 @@ async function executeSync(
       split_type: updatedProgram.split_type || 'custom',
       days_per_week: updatedProgram.days_per_week || updatedDays.length,
       level: updatedProgram.level || 'intermediate',
-      is_public: Boolean(updatedProgram.is_public),
+      is_public: false,
+      source_program_id: targetProgram.source_program_id || originalProgramId,
       days: updatedDays.map((d, dIdx) => ({
         day_number: d.day_number || dIdx + 1,
         name: d.name || `Day ${dIdx + 1}`,
@@ -436,7 +461,7 @@ async function executeSync(
     });
 
     if (saved && saved.id) {
-      saveProgramOverride(saved, originalProgramId, true);
+      saveProgramOverride({ ...saved, is_public: false }, originalProgramId, true);
       if (saved.id !== originalProgramId) {
         programForkAliases.set(originalProgramId, saved.id);
         useActiveWorkoutStore.getState().setWorkoutProgramId(saved.id);

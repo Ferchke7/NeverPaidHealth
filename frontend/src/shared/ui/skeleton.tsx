@@ -23,7 +23,7 @@ export const Skeleton: React.FC<SkeletonProps> = ({
 
   return (
     <HeroSkeleton.Root
-      className={`bg-[#ECEAF6] ${variantStyles} ${className}`}
+      className={`bg-[var(--bg-well)] ${variantStyles} ${className}`}
       {...props}
     />
   );

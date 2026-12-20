@@ -93,9 +93,10 @@ self.addEventListener('fetch', (event) => {
         .then((networkResponse) => {
           if (networkResponse && networkResponse.status === 200) {
             const copy = networkResponse.clone();
+            const indexCopy = copy.clone();
             caches.open(CACHE_NAME).then((cache) => {
               cache.put(request, copy);
-              cache.put('/index.html', networkResponse.clone());
+              cache.put('/index.html', indexCopy);
             });
           }
           return networkResponse;

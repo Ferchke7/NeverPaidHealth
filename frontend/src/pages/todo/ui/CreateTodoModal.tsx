@@ -6,17 +6,19 @@ import {
   Check,
   AlertTriangle,
   Sparkles,
-  ListTodo,
+  Repeat,
 } from 'lucide-react';
 import { Button } from '../../../shared/ui/button.tsx';
 import { Input, Textarea } from '../../../shared/ui/input.tsx';
 import { Modal } from '../../../shared/ui/modal.tsx';
+import { Switch } from '../../../shared/ui/switch.tsx';
 import { useTranslation } from '../../../shared/lib/i18n/i18n.ts';
 import { toLocalDateKey } from '../../../shared/lib/dates.ts';
 import {
   TodoItem,
   TodoCategory,
   TodoPriority,
+  TodoEventType,
 } from '../../../entities/todo/model/types.ts';
 
 interface CreateTodoModalProps {
@@ -27,6 +29,7 @@ interface CreateTodoModalProps {
     description?: string;
     category: TodoCategory;
     priority: TodoPriority;
+    event_type: TodoEventType;
     start_date: string;
     end_date: string;
     start_time?: string;
@@ -39,16 +42,16 @@ interface CreateTodoModalProps {
   existingTodos?: TodoItem[];
 }
 
-const CATEGORIES: TodoCategory[] = ['work', 'workout', 'study', 'health', 'meeting', 'personal'];
-
-const PRESET_DURATIONS = [
-  { label: '15m', value: 15 },
-  { label: '25m', value: 25 },
-  { label: '45m', value: 45 },
-  { label: '60m', value: 60 },
-  { label: '90m', value: 90 },
-  { label: '120m', value: 120 },
+const CATEGORIES: TodoCategory[] = [
+  'work',
+  'workout',
+  'study',
+  'health',
+  'meeting',
+  'personal',
 ];
+
+const PRESET_DURATIONS = [15, 25, 45, 60, 90];
 
 export const CreateTodoModal: React.FC<CreateTodoModalProps> = ({
   isOpen,
@@ -66,6 +69,7 @@ export const CreateTodoModal: React.FC<CreateTodoModalProps> = ({
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<TodoCategory>('work');
   const [priority, setPriority] = useState<TodoPriority>('medium');
+  const [isHabit, setIsHabit] = useState(false);
   const [startDate, setStartDate] = useState(today);
   const [endDate, setEndDate] = useState(today);
   const [startTime, setStartTime] = useState('');
@@ -80,8 +84,9 @@ export const CreateTodoModal: React.FC<CreateTodoModalProps> = ({
       setDescription(initialTodo.description || '');
       setCategory(initialTodo.category);
       setPriority(initialTodo.priority);
-      setStartDate(initialTodo.start_date);
-      setEndDate(initialTodo.end_date);
+      setIsHabit(initialTodo.event_type === 'habit');
+      setStartDate(initialTodo.start_date || today);
+      setEndDate(initialTodo.end_date || today);
       setStartTime(initialTodo.start_time || '');
       setEndTime(initialTodo.end_time || '');
       setTargetDuration(initialTodo.target_duration_minutes || 25);
@@ -91,6 +96,7 @@ export const CreateTodoModal: React.FC<CreateTodoModalProps> = ({
       setDescription('');
       setCategory('work');
       setPriority('medium');
+      setIsHabit(false);
       setStartDate(today);
       setEndDate(today);
       setStartTime('');
@@ -130,6 +136,7 @@ export const CreateTodoModal: React.FC<CreateTodoModalProps> = ({
       if (initialTodo && todo.id === initialTodo.id) return false;
       const targetDay = startDate || today;
       const matchDay =
+        todo.event_type === 'habit' ||
         (!todo.start_date && !startDate) ||
         (todo.start_date <= targetDay && todo.end_date >= targetDay);
       return matchDay && Boolean(todo.start_time);
@@ -147,7 +154,9 @@ export const CreateTodoModal: React.FC<CreateTodoModalProps> = ({
       if (currentStartMin < otherEnd && currentEndMin > otherStart) {
         return {
           conflictingTodo: other,
-          conflictRange: `${other.start_time || '00:00'} – ${other.end_time || formatMinToTime(otherEnd)}`,
+          conflictRange: `${other.start_time || '00:00'} – ${
+            other.end_time || formatMinToTime(otherEnd)
+          }`,
           suggestedNextStartMin: otherEnd,
           suggestedNextStartTime: formatMinToTime(otherEnd),
         };
@@ -178,8 +187,9 @@ export const CreateTodoModal: React.FC<CreateTodoModalProps> = ({
       description: description.trim() || undefined,
       category,
       priority,
+      event_type: isHabit ? 'habit' : 'task',
       start_date: startDate || today,
-      end_date: endDate || startDate || today,
+      end_date: isHabit ? '2099-12-31' : endDate || startDate || today,
       start_time: startTime || undefined,
       end_time: endTime || undefined,
       target_duration_minutes: Number(targetDuration) || 25,
@@ -194,11 +204,6 @@ export const CreateTodoModal: React.FC<CreateTodoModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       size="lg"
-      icon={
-        <div className="w-9 h-9 rounded-[10px] bg-[#F0EFFE] text-[#6D28D9] border border-[#DDD6FE] flex items-center justify-center shrink-0">
-          <ListTodo className="w-4 h-4" />
-        </div>
-      }
       title={initialTodo ? t('todo.modalTitleEdit') : t('todo.modalTitleNew')}
       subtitle={t('todo.modalSubtitle')}
       footer={
@@ -212,7 +217,6 @@ export const CreateTodoModal: React.FC<CreateTodoModalProps> = ({
             size="md"
             onClick={handleSubmit}
             disabled={!title.trim()}
-            className="font-semibold"
           >
             {initialTodo ? t('todo.saveChanges') : t('todo.createTask')}
           </Button>
@@ -230,15 +234,27 @@ export const CreateTodoModal: React.FC<CreateTodoModalProps> = ({
           }}
           isInvalid={titleTouched && !title.trim()}
           errorMessage={
-            titleTouched && !title.trim()
-              ? t('todo.titlePlaceholder')
-              : undefined
+            titleTouched && !title.trim() ? t('todo.titlePlaceholder') : undefined
           }
-          autoFocus
         />
 
+        {/* Daily Habit Toggle */}
+        <div className="p-3.5 rounded-[12px] bg-[var(--bg-well)] border border-[var(--border-subtle)] flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+              <Repeat className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+              <span>{t('todo.habitToggleLabel')}</span>
+            </div>
+            <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+              {t('todo.habitToggleHint')}
+            </p>
+          </div>
+          <Switch isSelected={isHabit} onValueChange={setIsHabit} />
+        </div>
+
+        {/* Category Pills */}
         <div>
-          <label className="block text-[12px] font-semibold text-[#6B7280] mb-1.5">
+          <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
             {t('todo.categoryLabel')}
           </label>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -248,16 +264,11 @@ export const CreateTodoModal: React.FC<CreateTodoModalProps> = ({
                 <button
                   key={catId}
                   type="button"
-                  onClick={() => {
-                    setCategory(catId);
-                    if (catId === 'meeting' && !title) {
-                      setTitle('Google Meet Call');
-                    }
-                  }}
-                  className={`min-h-[44px] px-3 rounded-[10px] text-[12px] font-semibold border transition-colors text-left flex items-center justify-between cursor-pointer ${
+                  onClick={() => setCategory(catId)}
+                  className={`min-h-[44px] px-3 rounded-[10px] text-xs font-semibold border transition-colors text-left flex items-center justify-between cursor-pointer ${
                     isSelected
-                      ? 'bg-[#F0EFFE] border-[#6D28D9]/40 text-[#6D28D9]'
-                      : 'bg-[#F8F7FC] border-[#ECEAF6] text-[#6B7280] hover:text-[#1E1B4B] hover:border-[#DDD6FE]'
+                      ? 'bg-[var(--accent-muted)] border-[var(--accent-primary)]/40 text-[var(--accent-primary)]'
+                      : 'bg-[var(--bg-well)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <span className="truncate">
@@ -270,7 +281,8 @@ export const CreateTodoModal: React.FC<CreateTodoModalProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {/* Date Range (End Date hidden when recurring daily habit) */}
+        <div className={`grid gap-3 ${isHabit ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'}`}>
           <Input
             label={t('todo.startDate')}
             type="date"
@@ -279,18 +291,21 @@ export const CreateTodoModal: React.FC<CreateTodoModalProps> = ({
               setStartDate(e.target.value);
               if (endDate < e.target.value) setEndDate(e.target.value);
             }}
-            startContent={<Calendar className="w-4 h-4 text-[#6D28D9]" />}
+            startContent={<Calendar className="w-4 h-4 text-[var(--accent-primary)]" />}
           />
 
-          <Input
-            label={t('todo.endDate')}
-            type="date"
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            startContent={<Calendar className="w-4 h-4 text-[#9CA3AF]" />}
-          />
+          {!isHabit && (
+            <Input
+              label={t('todo.endDate')}
+              type="date"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              startContent={<Calendar className="w-4 h-4 text-[var(--text-muted)]" />}
+            />
+          )}
         </div>
 
+        {/* Time & Conflict Suggestion */}
         <div className="space-y-2">
           <div className="grid grid-cols-2 gap-3">
             <Input
@@ -298,8 +313,8 @@ export const CreateTodoModal: React.FC<CreateTodoModalProps> = ({
               type="time"
               value={startTime}
               onChange={(e) => setStartTime(e.target.value)}
-              startContent={<Clock className="w-4 h-4 text-[#6D28D9]" />}
-              isInvalid={!!conflict}
+              startContent={<Clock className="w-4 h-4 text-[var(--accent-primary)]" />}
+              isInvalid={Boolean(conflict)}
             />
 
             <Input
@@ -307,21 +322,25 @@ export const CreateTodoModal: React.FC<CreateTodoModalProps> = ({
               type="time"
               value={endTime}
               onChange={(e) => setEndTime(e.target.value)}
-              startContent={<Clock className="w-4 h-4 text-[#9CA3AF]" />}
-              isInvalid={!!conflict}
+              startContent={<Clock className="w-4 h-4 text-[var(--text-muted)]" />}
+              isInvalid={Boolean(conflict)}
             />
           </div>
 
           {conflict && (
-            <div className="bg-amber-50 border border-amber-200 rounded-[10px] p-3 space-y-2.5">
-              <div className="flex items-start gap-2 text-amber-800 text-[12px]">
-                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="bg-[var(--status-warn-bg)] border border-[var(--status-warn)]/35 rounded-[12px] p-3 space-y-2">
+              <div className="flex items-start gap-2 text-xs text-[var(--text-primary)]">
+                <AlertTriangle className="w-4 h-4 text-[var(--status-warn)] shrink-0 mt-0.5" />
                 <div className="min-w-0 flex-1">
-                  <span className="font-semibold text-amber-900">{t('todo.timeConflict')}</span>
-                  <p className="text-amber-700 text-[12px] mt-0.5">
+                  <span className="font-bold text-[var(--status-warn)]">
+                    {t('todo.timeConflict')}
+                  </span>
+                  <p className="text-xs text-[var(--text-secondary)] mt-0.5">
                     {t('todo.conflictAlert')}{' '}
-                    <strong className="text-[#1E1B4B]">«{conflict.conflictingTodo.title}»</strong>{' '}
-                    <span className="font-mono tabular-nums text-amber-800">({conflict.conflictRange})</span>
+                    <strong className="text-[var(--text-primary)]">
+                      «{conflict.conflictingTodo.title}»
+                    </strong>{' '}
+                    <span className="tabular-nums">({conflict.conflictRange})</span>
                   </p>
                 </div>
               </div>
@@ -329,7 +348,7 @@ export const CreateTodoModal: React.FC<CreateTodoModalProps> = ({
               <button
                 type="button"
                 onClick={handleApplySuggestedTime}
-                className="w-full min-h-[44px] text-[12px] font-semibold px-3 rounded-[10px] bg-[#F0EFFE] hover:bg-[#DDD6FE] text-[#6D28D9] border border-[#DDD6FE] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                className="w-full min-h-[40px] text-xs font-semibold px-3 rounded-[10px] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] text-[var(--accent-primary)] border border-[var(--border-subtle)] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>{t('todo.applySlot', { time: conflict.suggestedNextStartTime })}</span>
@@ -338,52 +357,43 @@ export const CreateTodoModal: React.FC<CreateTodoModalProps> = ({
           )}
         </div>
 
+        {/* Target Focus Duration */}
         <div>
-          <label className="text-[12px] font-semibold text-[#6B7280] mb-2 flex items-center justify-between">
+          <label className="text-xs font-semibold text-[var(--text-secondary)] mb-2 flex items-center justify-between">
             <span className="flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-[#6D28D9]" />
+              <Clock className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
               {t('todo.targetDaily')}
             </span>
-            <strong className="text-[#6D28D9] font-mono tabular-nums text-[14px]">
+            <strong className="text-[var(--accent-primary)] tabular-nums text-sm">
               {targetDuration} {t('common.minutes')}
             </strong>
           </label>
 
-          <div className="flex flex-wrap gap-2 mb-2.5">
-            {PRESET_DURATIONS.map((preset) => (
+          <div className="flex flex-wrap gap-1.5">
+            {PRESET_DURATIONS.map((mins) => (
               <button
-                key={preset.value}
+                key={mins}
                 type="button"
-                onClick={() => setTargetDuration(preset.value)}
-                className={`min-h-[44px] px-3 rounded-[10px] text-[12px] font-semibold border transition-colors cursor-pointer ${
-                  targetDuration === preset.value
-                    ? 'bg-[#F0EFFE] border-[#6D28D9]/40 text-[#6D28D9]'
-                    : 'bg-[#F8F7FC] border-[#ECEAF6] text-[#6B7280] hover:text-[#1E1B4B] hover:border-[#DDD6FE]'
+                onClick={() => setTargetDuration(mins)}
+                className={`min-h-[40px] px-3 rounded-[10px] text-xs font-semibold tabular-nums border transition-colors cursor-pointer ${
+                  targetDuration === mins
+                    ? 'bg-[var(--accent-muted)] border-[var(--accent-primary)]/40 text-[var(--accent-primary)]'
+                    : 'bg-[var(--bg-well)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                {preset.label}
+                {mins} {t('common.min')}
               </button>
             ))}
           </div>
-
-          <input
-            type="range"
-            min="5"
-            max="240"
-            step="5"
-            value={targetDuration}
-            onChange={(e) => setTargetDuration(Number(e.target.value))}
-            className="w-full accent-[#6D28D9]"
-          />
         </div>
 
         <Input
           label={t('todo.meetingUrl')}
           type="url"
-          placeholder="https://meet.google.com/xxx-yyyy-zzz"
+          placeholder="https://meet.google.com/..."
           value={meetingUrl}
           onChange={(e) => setMeetingUrl(e.target.value)}
-          startContent={<Video className="w-4 h-4 text-[#9CA3AF]" />}
+          startContent={<Video className="w-4 h-4 text-[var(--text-muted)]" />}
         />
 
         <Textarea

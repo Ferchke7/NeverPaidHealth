@@ -12,6 +12,10 @@ import (
 	"github.com/neverpaidhealth/backend/services/training/internal/domain/program"
 )
 
+var ErrInvalidParentComment = errors.New("parent comment not found or belongs to another program")
+
+const DeletedCommentMarker = "[deleted]"
+
 type ProgramReview struct {
 	ID         uuid.UUID `json:"id"`
 	ProgramID  uuid.UUID `json:"program_id"`
@@ -85,6 +89,18 @@ func NewCommunityRepository(pool *pgxpool.Pool) *CommunityRepository {
 	return &CommunityRepository{pool: pool}
 }
 
+func (r *CommunityRepository) resolveTargetProgramID(ctx context.Context, programID uuid.UUID) uuid.UUID {
+	if r.pool == nil || programID == uuid.Nil {
+		return programID
+	}
+	var targetID uuid.UUID
+	err := r.pool.QueryRow(ctx, `SELECT COALESCE(source_program_id, id) FROM programs WHERE id = $1`, programID).Scan(&targetID)
+	if err != nil || targetID == uuid.Nil {
+		return programID
+	}
+	return targetID
+}
+
 // -------------------------------------------------------------
 // Program Reviews
 // -------------------------------------------------------------
@@ -93,6 +109,7 @@ func (r *CommunityRepository) ListProgramReviews(ctx context.Context, programID 
 	if r.pool == nil {
 		return make([]ProgramReview, 0), nil
 	}
+	targetID := r.resolveTargetProgramID(ctx, programID)
 
 	query := `
 		SELECT id, program_id, user_id, author_name, rating, comment, created_at, updated_at
@@ -100,7 +117,7 @@ func (r *CommunityRepository) ListProgramReviews(ctx context.Context, programID 
 		WHERE program_id = $1
 		ORDER BY created_at DESC
 	`
-	rows, err := r.pool.Query(ctx, query, programID)
+	rows, err := r.pool.Query(ctx, query, targetID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query reviews: %w", err)
 	}
@@ -130,6 +147,7 @@ func (r *CommunityRepository) UpsertProgramReview(ctx context.Context, rev Progr
 	if r.pool == nil {
 		return &rev, nil
 	}
+	rev.ProgramID = r.resolveTargetProgramID(ctx, rev.ProgramID)
 
 	if rev.Rating < 1 {
 		rev.Rating = 1
@@ -175,8 +193,9 @@ func (r *CommunityRepository) DeleteProgramReview(ctx context.Context, programID
 	if r.pool == nil {
 		return nil
 	}
+	targetID := r.resolveTargetProgramID(ctx, programID)
 	query := `DELETE FROM program_reviews WHERE id = $1 AND program_id = $2 AND user_id = $3`
-	tag, err := r.pool.Exec(ctx, query, reviewID, programID, userID)
+	tag, err := r.pool.Exec(ctx, query, reviewID, targetID, userID)
 	if err != nil {
 		return err
 	}
@@ -272,7 +291,6 @@ func (r *CommunityRepository) ToggleFeedbackUpvote(ctx context.Context, feedback
 		return false, 0, nil
 	}
 
-	// Check if already upvoted
 	var (
 		hasUpvoted bool
 		upvotes    int
@@ -288,7 +306,6 @@ func (r *CommunityRepository) ToggleFeedbackUpvote(ctx context.Context, feedback
 
 	var updateQuery string
 	if hasUpvoted {
-		// Remove upvote
 		updateQuery = `
 			UPDATE feedback_reports
 			SET upvotes = GREATEST(upvotes - 1, 0),
@@ -300,7 +317,6 @@ func (r *CommunityRepository) ToggleFeedbackUpvote(ctx context.Context, feedback
 		err = r.pool.QueryRow(ctx, updateQuery, feedbackID, userID).Scan(&upvotes)
 		return false, upvotes, err
 	} else {
-		// Add upvote
 		updateQuery = `
 			UPDATE feedback_reports
 			SET upvotes = upvotes + 1,
@@ -341,7 +357,6 @@ func (r *CommunityRepository) GetPlatformStats(ctx context.Context) (*PlatformSt
 		return stats, nil
 	}
 
-	// 1. Total finished workouts and total volume
 	wQuery := `
 		SELECT
 			COUNT(*),
@@ -351,7 +366,6 @@ func (r *CommunityRepository) GetPlatformStats(ctx context.Context) (*PlatformSt
 	`
 	_ = r.pool.QueryRow(ctx, wQuery).Scan(&stats.TotalWorkouts, &stats.TotalVolumeKg)
 
-	// 2. Total unique users & active athletes last 7 days
 	uQuery := `
 		SELECT
 			COUNT(DISTINCT user_id)
@@ -367,7 +381,7 @@ func (r *CommunityRepository) GetPlatformStats(ctx context.Context) (*PlatformSt
 	`
 	_ = r.pool.QueryRow(ctx, uQuery).Scan(&stats.TotalUsers)
 	if stats.TotalUsers == 0 {
-		stats.TotalUsers = 1 // at least the requesting user
+		stats.TotalUsers = 1
 	}
 
 	a7Query := `
@@ -377,11 +391,9 @@ func (r *CommunityRepository) GetPlatformStats(ctx context.Context) (*PlatformSt
 	`
 	_ = r.pool.QueryRow(ctx, a7Query).Scan(&stats.ActiveAthletes7d)
 
-	// 3. Total programs and total reviews
-	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM programs`).Scan(&stats.TotalPrograms)
+	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM programs WHERE source_program_id IS NULL`).Scan(&stats.TotalPrograms)
 	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM program_reviews`).Scan(&stats.TotalReviews)
 
-	// 4. Recent Active Athletes summary
 	recentQuery := `
 		SELECT
 			COALESCE(NULLIF(pr.author_name, ''), NULLIF(fb.author_name, ''), 'Атлет ' || SUBSTRING(w.user_id::text, 1, 6)) AS athlete_name,
@@ -410,18 +422,19 @@ func (r *CommunityRepository) GetPlatformStats(ctx context.Context) (*PlatformSt
 }
 
 // -------------------------------------------------------------
-// Program Comments / Habr-Style Threaded Discussions
+// Program Comments / Threaded Discussions
 // -------------------------------------------------------------
 
 func (r *CommunityRepository) ListProgramComments(ctx context.Context, programID uuid.UUID, userID uuid.UUID) ([]ProgramComment, error) {
 	if r.pool == nil {
 		return make([]ProgramComment, 0), nil
 	}
+	targetID := r.resolveTargetProgramID(ctx, programID)
 
 	query := `
 		SELECT
 			id, program_id, user_id, author_name, COALESCE(avatar_url, '') AS avatar_url, parent_id,
-			CASE WHEN deleted_at IS NOT NULL THEN '[Сообщение удалено автором]' ELSE content END,
+			CASE WHEN deleted_at IS NOT NULL THEN $3 ELSE content END,
 			upvotes,
 			($2 = ANY(upvoters)) AS has_upvoted,
 			created_at, updated_at,
@@ -430,7 +443,7 @@ func (r *CommunityRepository) ListProgramComments(ctx context.Context, programID
 		WHERE program_id = $1
 		ORDER BY created_at ASC
 	`
-	rows, err := r.pool.Query(ctx, query, programID, userID)
+	rows, err := r.pool.Query(ctx, query, targetID, userID, DeletedCommentMarker)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query program comments: %w", err)
 	}
@@ -463,6 +476,21 @@ func (r *CommunityRepository) ListProgramComments(ctx context.Context, programID
 func (r *CommunityRepository) CreateProgramComment(ctx context.Context, c ProgramComment) (*ProgramComment, error) {
 	if r.pool == nil {
 		return nil, errors.New("database pool not available")
+	}
+	c.ProgramID = r.resolveTargetProgramID(ctx, c.ProgramID)
+
+	if c.ParentID != nil && *c.ParentID != uuid.Nil {
+		var parentProgramID uuid.UUID
+		err := r.pool.QueryRow(ctx, `SELECT program_id FROM program_comments WHERE id = $1`, *c.ParentID).Scan(&parentProgramID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, ErrInvalidParentComment
+			}
+			return nil, err
+		}
+		if parentProgramID != c.ProgramID {
+			return nil, ErrInvalidParentComment
+		}
 	}
 
 	if c.ID == uuid.Nil {
@@ -506,7 +534,6 @@ func (r *CommunityRepository) GetAthleteProfile(ctx context.Context, athleteID u
 		return profile, nil
 	}
 
-	// 1. Workouts count, volume kg, member since
 	wQuery := `
 		SELECT
 			COUNT(*),
@@ -517,7 +544,6 @@ func (r *CommunityRepository) GetAthleteProfile(ctx context.Context, athleteID u
 	`
 	_ = r.pool.QueryRow(ctx, wQuery, athleteID).Scan(&profile.WorkoutsDone, &profile.TotalVolumeKg, &profile.MemberSince)
 
-	// 2. Fetch athlete name & avatar from comments or programs
 	var authorName, avatarURL string
 	row := r.pool.QueryRow(ctx, `
 		SELECT author_name, COALESCE(avatar_url, '')
@@ -557,11 +583,10 @@ func (r *CommunityRepository) GetAthleteProfile(ctx context.Context, athleteID u
 	}
 	profile.AvatarURL = avatarURL
 
-	// 3. Public programs created by athlete
 	pQuery := fmt.Sprintf(`
 		SELECT %s
 		FROM programs p
-		WHERE p.user_id = $1 AND p.is_public = true
+		WHERE p.user_id = $1 AND p.is_public = true AND p.source_program_id IS NULL
 		ORDER BY p.created_at DESC
 	`, programSelectCols)
 	rows, err := r.pool.Query(ctx, pQuery, athleteID)
@@ -633,21 +658,18 @@ func (r *CommunityRepository) DeleteProgramComment(ctx context.Context, commentI
 		return errors.New("unauthorized to delete this comment")
 	}
 
-	// Check if this comment has any child replies
 	var childCount int
 	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM program_comments WHERE parent_id = $1`, commentID).Scan(&childCount)
 
 	if childCount > 0 {
-		// Soft delete to keep child replies in tree intact
 		_, err = r.pool.Exec(ctx, `
 			UPDATE program_comments
 			SET deleted_at = NOW(),
-			    content = '[Сообщение удалено автором]',
+			    content = $2,
 			    updated_at = NOW()
 			WHERE id = $1
-		`, commentID)
+		`, commentID, DeletedCommentMarker)
 	} else {
-		// Leaf comment, hard delete
 		_, err = r.pool.Exec(ctx, `DELETE FROM program_comments WHERE id = $1`, commentID)
 	}
 
@@ -662,24 +684,25 @@ func (r *CommunityRepository) ToggleProgramLike(ctx context.Context, programID u
 	if r.pool == nil {
 		return 0, false, errors.New("database pool not available")
 	}
+	targetID := r.resolveTargetProgramID(ctx, programID)
 
 	var exists bool
-	err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM program_likes WHERE program_id = $1 AND user_id = $2)`, programID, userID).Scan(&exists)
+	err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM program_likes WHERE program_id = $1 AND user_id = $2)`, targetID, userID).Scan(&exists)
 	if err != nil {
 		return 0, false, fmt.Errorf("failed to check like: %w", err)
 	}
 
 	if exists {
-		_, err = r.pool.Exec(ctx, `DELETE FROM program_likes WHERE program_id = $1 AND user_id = $2`, programID, userID)
+		_, err = r.pool.Exec(ctx, `DELETE FROM program_likes WHERE program_id = $1 AND user_id = $2`, targetID, userID)
 	} else {
-		_, err = r.pool.Exec(ctx, `INSERT INTO program_likes (program_id, user_id, created_at) VALUES ($1, $2, NOW()) ON CONFLICT DO NOTHING`, programID, userID)
+		_, err = r.pool.Exec(ctx, `INSERT INTO program_likes (program_id, user_id, created_at) VALUES ($1, $2, NOW()) ON CONFLICT DO NOTHING`, targetID, userID)
 	}
 	if err != nil {
 		return 0, false, fmt.Errorf("failed to toggle program like: %w", err)
 	}
 
 	var count int
-	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM program_likes WHERE program_id = $1`, programID).Scan(&count)
+	_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM program_likes WHERE program_id = $1`, targetID).Scan(&count)
 
 	return count, !exists, nil
 }
@@ -688,7 +711,8 @@ func (r *CommunityRepository) HasUserLikedProgram(ctx context.Context, programID
 	if r.pool == nil {
 		return false
 	}
+	targetID := r.resolveTargetProgramID(ctx, programID)
 	var exists bool
-	_ = r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM program_likes WHERE program_id = $1 AND user_id = $2)`, programID, userID).Scan(&exists)
+	_ = r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM program_likes WHERE program_id = $1 AND user_id = $2)`, targetID, userID).Scan(&exists)
 	return exists
 }

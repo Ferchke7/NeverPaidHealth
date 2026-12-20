@@ -1,45 +1,42 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Activity,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  BarChart3,
-  Bot,
-  Calendar,
-  CalendarCheck,
   Check,
-  ChevronsUp,
+  ChevronDown,
   Copy,
-  Dumbbell,
-  Flame,
+  Eye,
   FolderKanban,
   GripVertical,
-  NotebookPen,
+  History,
+  MoreHorizontal,
   Pencil,
   Play,
   Plus,
-  Scale,
   Search,
-  Sparkles,
   Trash2,
-  Utensils,
 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../shared/api/client.ts';
 import { useAuthStore } from '../../../entities/user/model/authStore.ts';
-import { ExerciseThumbnail } from '../../../entities/exercise/ui/ExerciseThumbnail.tsx';
+import { useActiveWorkoutStore } from '../../../entities/workout/model/activeWorkoutStore.ts';
+import { workoutHistoryStorage } from '../../../entities/workout/api/workoutHistoryStorage.ts';
 import { Button } from '../../../shared/ui/button.tsx';
-import { Card } from '../../../shared/ui/card.tsx';
+import { Badge, Card } from '../../../shared/ui/card.tsx';
 import { Input } from '../../../shared/ui/input.tsx';
-import { EmptyStateCard, LoadingStateCard } from '../../../shared/ui/SystemState.tsx';
+import { Modal } from '../../../shared/ui/modal.tsx';
+import { LoadingStateCard } from '../../../shared/ui/SystemState.tsx';
 import { RoutineEditorModal } from '../../../features/routine-builder/ui/RoutineEditorModal.tsx';
 import { RoutineDetailModal } from '../../../features/routine-preview/ui/RoutineDetailModal.tsx';
 import { ProgramDetailModal } from '../../../features/program-preview/ui/ProgramDetailModal.tsx';
+import { ExerciseInfoModal } from '../../../features/exercise-detail/ui/ExerciseInfoModal.tsx';
+import { ExerciseThumbnail } from '../../../entities/exercise/ui/ExerciseThumbnail.tsx';
 import { useStartWorkout } from '../../../features/start-workout/model/useStartWorkout.ts';
 import { applyProgramOverride } from '../../../entities/program/model/programWorkoutSync.ts';
 import { formatWeight } from '../../../shared/lib/units.ts';
+import { toLocalDateKey } from '../../../shared/lib/dates.ts';
 import { useTranslation } from '../../../shared/lib/i18n/i18n.ts';
 import { usePageSEO } from '../../../shared/lib/seo/usePageSEO.ts';
 import {
@@ -52,6 +49,7 @@ import {
 interface RoutineExercise {
   exercise_id: string;
   exercise_name: string;
+  measurement_type?: string;
   order_index: number;
   target_sets: number;
   target_reps_min?: number;
@@ -69,50 +67,51 @@ interface Routine {
   created_at: string;
 }
 
-interface WorkoutHistorySet {
-  set_number?: number;
-  weight_kg?: number;
-  reps?: number;
-  completed?: boolean;
-  notes?: string;
-}
-
-interface WorkoutHistoryExercise {
-  exercise_name?: string;
-  notes?: string;
-  sets?: WorkoutHistorySet[];
-}
-
 interface WorkoutHistoryItem {
   id: string;
   name: string;
   started_at?: string;
   finished_at?: string;
   created_at?: string;
-  total_volume_kg?: number;
-  notes?: string;
-  exercises?: WorkoutHistoryExercise[];
 }
 
 interface WorkoutsPageProps {
   onNavigateToPrograms?: () => void;
 }
 
+function formatRepsPrescription(min?: number, max?: number): string {
+  const safeMin = min && min > 0 ? min : 8;
+  const safeMax = max && max > 0 ? max : safeMin;
+  return safeMax !== safeMin ? `${safeMin}–${safeMax}` : `${safeMin}`;
+}
+
 export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms }) => {
   usePageSEO({ pageKey: 'workouts', canonicalPath: '/workouts' });
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const unitPref = useAuthStore((s) => s.unitPreference);
   const queryClient = useQueryClient();
+
+  const activeWorkout = useActiveWorkoutStore((s) => s.workout);
+  const openActiveSheet = useActiveWorkoutStore((s) => s.openSheet);
+  const liveVolume = useActiveWorkoutStore((s) => s.calculateLiveVolume());
 
   const [searchQuery, setSearchQuery] = useState('');
   const [isCreateRoutineOpen, setIsCreateRoutineOpen] = useState(false);
   const [editingRoutine, setEditingRoutine] = useState<Routine | null>(null);
   const [selectedRoutinePreview, setSelectedRoutinePreview] = useState<Routine | null>(null);
   const [selectedProgramPreview, setSelectedProgramPreview] = useState<Program | null>(null);
+  const [inspectingExercise, setInspectingExercise] = useState<{
+    id?: string;
+    name: string;
+  } | null>(null);
   const [selectedProgramDayIndex, setSelectedProgramDayIndex] = useState(0);
   const [isSplitExpanded, setIsSplitExpanded] = useState(false);
+  const [openMenuRoutineId, setOpenMenuRoutineId] = useState<string | null>(null);
+  const [routinePendingDelete, setRoutinePendingDelete] = useState<Routine | null>(null);
+  const [cloningRoutineId, setCloningRoutineId] = useState<string | null>(null);
+  const [deletingRoutineId, setDeletingRoutineId] = useState<string | null>(null);
 
   const routineOrderKey = user?.id
     ? `np_my_routines_custom_order_${user.id}`
@@ -133,19 +132,39 @@ export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms
   const [isReorderMode, setIsReorderMode] = useState(false);
   const [draggedRoutineId, setDraggedRoutineId] = useState<string | null>(null);
   const [dragOverRoutineId, setDragOverRoutineId] = useState<string | null>(null);
-  const syncedInitialOrderRef = React.useRef(false);
+  const syncedInitialOrderRef = useRef(false);
 
   useEffect(() => {
     setCustomRoutineOrder(readStoredOrder(routineOrderKey));
     syncedInitialOrderRef.current = false;
   }, [routineOrderKey]);
 
+  // Flush any offline finished workouts when online
+  useEffect(() => {
+    const flush = async () => {
+      const synced = await workoutHistoryStorage.flushPendingQueue((url, body) =>
+        apiClient(url, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        })
+      );
+      if (synced > 0) {
+        void queryClient.invalidateQueries({ queryKey: ['workouts'] });
+        void queryClient.invalidateQueries({ queryKey: ['history'] });
+      }
+    };
+    void flush();
+    window.addEventListener('online', flush);
+    return () => window.removeEventListener('online', flush);
+  }, [queryClient]);
+
   const startWorkout = useStartWorkout();
 
   const handleStartQuickEmptyWorkout = async () => {
-    const today = new Date().toLocaleDateString([], { day: 'numeric', month: 'short' });
+    const locale = language === 'ru' ? 'ru-RU' : language === 'uz' ? 'uz-UZ' : 'en-US';
+    const today = new Date().toLocaleDateString(locale, { day: 'numeric', month: 'short' });
     await startWorkout({
-      name: `${t('workouts.quickWorkoutName') || 'Быстрая тренировка'} (${today})`,
+      name: `${t('workouts.quickWorkoutName')} (${today})`,
       exercises: [],
     });
   };
@@ -169,13 +188,53 @@ export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms
 
   const { data: rawWorkouts } = useQuery<WorkoutHistoryItem[] | { items?: WorkoutHistoryItem[] }>({
     queryKey: ['workouts'],
-    queryFn: () => apiClient<WorkoutHistoryItem[] | { items?: WorkoutHistoryItem[] }>('/workouts?limit=40'),
+    queryFn: () =>
+      apiClient<WorkoutHistoryItem[] | { items?: WorkoutHistoryItem[] }>('/workouts?limit=40'),
   });
   const workouts = Array.isArray(rawWorkouts)
     ? rawWorkouts
     : Array.isArray(rawWorkouts?.items)
     ? rawWorkouts.items
     : [];
+
+  const activeProgram = useMemo(
+    () => applyProgramOverride(activeProgramData?.program),
+    [activeProgramData?.program]
+  );
+  const activeProgramDays = activeProgram?.days || [];
+
+  // Initialize selectedProgramDayIndex from activeProgramData.user_program.current_day_index!
+  useEffect(() => {
+    const serverIdx = activeProgramData?.user_program?.current_day_index;
+    if (typeof serverIdx === 'number' && activeProgramDays.length > 0) {
+      const clamped = Math.max(0, Math.min(activeProgramDays.length - 1, serverIdx));
+      setSelectedProgramDayIndex(clamped);
+    } else {
+      setSelectedProgramDayIndex(0);
+    }
+  }, [activeProgramData?.user_program?.id, activeProgramData?.user_program?.current_day_index, activeProgramDays.length]);
+
+  const currentProgramDay =
+    activeProgramDays[selectedProgramDayIndex] || activeProgramDays[0] || null;
+
+  const selectProgramDayMutation = useMutation({
+    mutationFn: async (dayIndex: number) => {
+      try {
+        return await apiClient('/programs/active/day', {
+          method: 'PUT',
+          body: JSON.stringify({ day_index: dayIndex }),
+        });
+      } catch {
+        return apiClient('/programs/user/active/day', {
+          method: 'PUT',
+          body: JSON.stringify({ day_index: dayIndex }),
+        });
+      }
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['programs', 'active'] });
+    },
+  });
 
   const setActiveProgramMutation = useMutation({
     mutationFn: async (userProgramId: string) => {
@@ -191,21 +250,26 @@ export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms
   });
 
   const deleteRoutineMutation = useMutation({
-    mutationFn: (id: string) =>
-      apiClient(`/routines/${id}`, {
-        method: 'DELETE',
-      }),
+    mutationFn: async (id: string) => {
+      setDeletingRoutineId(id);
+      return apiClient(`/routines/${id}`, { method: 'DELETE' });
+    },
     onSuccess: () => {
+      setRoutinePendingDelete(null);
       void queryClient.invalidateQueries({ queryKey: ['routines'] });
+    },
+    onSettled: () => {
+      setDeletingRoutineId(null);
     },
   });
 
   const cloneRoutineMutation = useMutation({
     mutationFn: async (routine: Routine) => {
+      setCloningRoutineId(routine.id);
       return apiClient('/routines', {
         method: 'POST',
         body: JSON.stringify({
-          name: `${routine.name} ${t('routines.copySuffix') || '(Копия)'}`,
+          name: `${routine.name} ${t('routines.copySuffix')}`,
           notes: routine.notes,
           exercises: routine.exercises.map((e, idx) => ({
             exercise_id: e.exercise_id,
@@ -220,6 +284,9 @@ export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['routines'] });
+    },
+    onSettled: () => {
+      setCloningRoutineId(null);
     },
   });
 
@@ -239,10 +306,11 @@ export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms
     },
   });
 
+  const isSystemRoutine = (r: Routine) =>
+    !r.user_id || r.user_id === '00000000-0000-0000-0000-000000000000';
+
   useEffect(() => {
-    const isSystem = (r: Routine) =>
-      !r.user_id || r.user_id === '00000000-0000-0000-0000-000000000000';
-    const userOnly = routines.filter((r) => !isSystem(r));
+    const userOnly = routines.filter((r) => !isSystemRoutine(r));
     if (userOnly.length === 0) return;
 
     const hasServerOrder = userOnly.some((r) => (r.sort_order ?? 0) > 0);
@@ -266,6 +334,41 @@ export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms
     }
   }, [routines, routineOrderKey]);
 
+  const userRoutines = useMemo(() => {
+    const userOnly = routines.filter((r) => !isSystemRoutine(r));
+    const hasServerOrder = userOnly.some((r) => (r.sort_order ?? 0) > 0);
+    return [...userOnly].sort((a, b) => {
+      const idxA = customRoutineOrder.indexOf(a.id);
+      const idxB = customRoutineOrder.indexOf(b.id);
+      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+      if (idxA !== -1) return -1;
+      if (idxB !== -1) return 1;
+      if (hasServerOrder && (a.sort_order ?? 0) !== (b.sort_order ?? 0)) {
+        return (a.sort_order ?? 0) - (b.sort_order ?? 0);
+      }
+      return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+    });
+  }, [routines, customRoutineOrder]);
+
+  const systemRoutines = useMemo(
+    () => routines.filter((r) => isSystemRoutine(r)),
+    [routines]
+  );
+
+  // If user has custom routines, display them; otherwise show starter system routines cleanly
+  const baseRoutinesList = userRoutines.length > 0 ? userRoutines : systemRoutines;
+
+  const filteredRoutines = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return baseRoutinesList;
+    return baseRoutinesList.filter(
+      (r) =>
+        r.name.toLowerCase().includes(q) ||
+        (r.notes && r.notes.toLowerCase().includes(q)) ||
+        r.exercises.some((e) => e.exercise_name.toLowerCase().includes(q))
+    );
+  }, [baseRoutinesList, searchQuery]);
+
   const applyNewRoutineOrder = (updatedIds: string[]) => {
     setCustomRoutineOrder(updatedIds);
     localStorage.setItem(routineOrderKey, JSON.stringify(updatedIds));
@@ -277,17 +380,10 @@ export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms
     reorderRoutinesMutation.mutate(updatedIds);
   };
 
-  const handleMoveRoutine = (routineId: string, direction: 'up' | 'down' | 'top') => {
+  const handleMoveRoutine = (routineId: string, direction: 'up' | 'down') => {
     const sortedUserIds = userRoutines.map((r) => r.id);
     const index = sortedUserIds.indexOf(routineId);
     if (index === -1) return;
-
-    if (direction === 'top') {
-      if (index === 0) return;
-      const updated = [routineId, ...sortedUserIds.filter((id) => id !== routineId)];
-      applyNewRoutineOrder(updated);
-      return;
-    }
 
     const targetIndex = direction === 'up' ? index - 1 : index + 1;
     if (targetIndex < 0 || targetIndex >= sortedUserIds.length) return;
@@ -296,7 +392,6 @@ export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms
     const temp = updated[index];
     updated[index] = updated[targetIndex];
     updated[targetIndex] = temp;
-
     applyNewRoutineOrder(updated);
   };
 
@@ -314,96 +409,44 @@ export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms
   };
 
   const handleStartRoutine = async (routine: Routine) => {
-    const isSystem = !routine.user_id || routine.user_id === '00000000-0000-0000-0000-000000000000';
-    const preferred = isSystem
-      ? userRoutines.find((u) => u.name.toLowerCase().trim() === routine.name.toLowerCase().trim()) || routine
+    const preferred = isSystemRoutine(routine)
+      ? userRoutines.find(
+          (u) => u.name.toLowerCase().trim() === routine.name.toLowerCase().trim()
+        ) || routine
       : routine;
     await startWorkout({
       name: preferred.name,
-      routineId: preferred.id,
+      routineId: isSystemRoutine(preferred) ? undefined : preferred.id,
       exercises: preferred.exercises,
     });
   };
 
   const handleStartProgramDay = async (program: Program, day: ProgramDay) => {
     await startWorkout({
-      name: `${program.name} - ${day.name}`,
+      name: `${program.name} — ${day.name}`,
       programId: program.id,
       programDayNumber: day.day_number || selectedProgramDayIndex + 1,
       exercises: day.exercises,
     });
   };
 
-  const userRoutines = useMemo(() => {
-    const isSystem = (r: Routine) =>
-      !r.user_id || r.user_id === '00000000-0000-0000-0000-000000000000';
-
-    const userOnly = routines.filter((r) => !isSystem(r));
-    const hasServerOrder = userOnly.some((r) => (r.sort_order ?? 0) > 0);
-    return [...userOnly].sort((a, b) => {
-      const idxA = customRoutineOrder.indexOf(a.id);
-      const idxB = customRoutineOrder.indexOf(b.id);
-      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
-      if (idxA !== -1) return -1;
-      if (idxB !== -1) return 1;
-      if (hasServerOrder && (a.sort_order ?? 0) !== (b.sort_order ?? 0)) {
-        return (a.sort_order ?? 0) - (b.sort_order ?? 0);
-      }
-      return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
-    });
-  }, [routines, customRoutineOrder]);
-
-  const filteredRoutines = useMemo(() => {
-    const q = searchQuery.toLowerCase().trim();
-    if (!q) return userRoutines;
-    return userRoutines.filter((r) => {
-      return (
-        r.name.toLowerCase().includes(q) ||
-        (r.notes && r.notes.toLowerCase().includes(q)) ||
-        r.exercises.some((e) => e.exercise_name.toLowerCase().includes(q))
-      );
-    });
-  }, [userRoutines, searchQuery]);
-
-  const weeklyMetrics = useMemo(() => {
-    const now = Date.now();
-    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
-    const weekStart = now - sevenDaysMs;
+  // Accurate local-timezone streak (only displayed if > 0)
+  const activeStreakDays = useMemo(() => {
+    if (workouts.length === 0) return 0;
     const dayKeys = new Set<string>();
-    let weekVolumeKg = 0;
-    let weekSessions = 0;
-
-    workouts.forEach((w) => {
+    for (const w of workouts) {
       const rawDate = w.finished_at || w.started_at || w.created_at;
-      if (!rawDate) return;
-      const ms = new Date(rawDate).getTime();
-      if (Number.isNaN(ms)) return;
-      dayKeys.add(new Date(ms).toISOString().slice(0, 10));
-      if (ms >= weekStart) {
-        weekSessions += 1;
-        const computedVol =
-          typeof w.total_volume_kg === 'number' && w.total_volume_kg > 0
-            ? w.total_volume_kg
-            : (w.exercises || []).reduce((acc, ex) => {
-                return (
-                  acc +
-                  (ex.sets || []).reduce(
-                    (sAcc, s) => sAcc + (s.completed !== false ? (s.weight_kg || 0) * (s.reps || 0) : 0),
-                    0
-                  )
-                );
-              }, 0);
-        weekVolumeKg += computedVol;
+      if (!rawDate) continue;
+      const d = new Date(rawDate);
+      if (!Number.isNaN(d.getTime())) {
+        dayKeys.add(toLocalDateKey(d));
       }
-    });
-
-    // Calculate consecutive day streak up to today/yesterday
+    }
     let streak = 0;
-    const todayDate = new Date();
-    for (let i = 0; i < 60; i++) {
-      const d = new Date(todayDate);
-      d.setDate(todayDate.getDate() - i);
-      const key = d.toISOString().slice(0, 10);
+    const today = new Date();
+    for (let i = 0; i < 90; i++) {
+      const cursor = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+      const key = toLocalDateKey(cursor);
       if (dayKeys.has(key)) {
         streak += 1;
       } else if (i === 0) {
@@ -412,46 +455,8 @@ export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms
         break;
       }
     }
-
-    const recentNotes: Array<{ title: string; note: string; dateLabel: string }> = [];
-    for (const w of workouts) {
-      if (recentNotes.length >= 3) break;
-      const dateStr = w.finished_at || w.started_at || w.created_at || '';
-      const dateLabel = dateStr
-        ? new Date(dateStr).toLocaleDateString([], { day: 'numeric', month: 'short' })
-        : '';
-
-      if (w.notes && w.notes.trim()) {
-        recentNotes.push({ title: w.name, note: w.notes.trim(), dateLabel });
-      }
-      for (const ex of w.exercises || []) {
-        if (recentNotes.length >= 3) break;
-        if (ex.notes && ex.notes.trim()) {
-          recentNotes.push({
-            title: ex.exercise_name || w.name,
-            note: ex.notes.trim(),
-            dateLabel,
-          });
-        }
-      }
-    }
-
-    return { weekVolumeKg, weekSessions, streak, recentNotes };
+    return streak;
   }, [workouts]);
-
-  const formattedHeroTonnage = useMemo(() => {
-    if (unitPref !== 'lb' && weeklyMetrics.weekVolumeKg >= 1000) {
-      return `${(weeklyMetrics.weekVolumeKg / 1000).toFixed(1).replace('.', ',')} ${t('summary.tons')}`;
-    }
-    return formatWeight(weeklyMetrics.weekVolumeKg, unitPref);
-  }, [weeklyMetrics.weekVolumeKg, unitPref, t]);
-
-  const activeProgram = useMemo(
-    () => applyProgramOverride(activeProgramData?.program),
-    [activeProgramData?.program]
-  );
-  const activeProgramDays = activeProgram?.days || [];
-  const currentProgramDay = activeProgramDays[selectedProgramDayIndex] || activeProgramDays[0];
 
   const goToPrograms = () => {
     if (onNavigateToPrograms) {
@@ -461,341 +466,134 @@ export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms
     }
   };
 
-  const gymTools = [
-    {
-      label: t('nav.programs'),
-      icon: FolderKanban,
-      onClick: goToPrograms,
-      bg: 'bg-[#F0EFFE]',
-      fg: 'text-[#6D28D9]',
-    },
-    {
-      label: t('nav.exercises'),
-      icon: Dumbbell,
-      onClick: () => navigate('/exercises'),
-      bg: 'bg-[#FFF7ED]',
-      fg: 'text-[#EA580C]',
-    },
-    {
-      label: t('nav.progress'),
-      icon: BarChart3,
-      onClick: () => navigate('/progress'),
-      bg: 'bg-[#ECFDF5]',
-      fg: 'text-[#059669]',
-    },
-    {
-      label: t('nav.history'),
-      icon: Calendar,
-      onClick: () => navigate('/history'),
-      bg: 'bg-[#ECFEFF]',
-      fg: 'text-[#0891B2]',
-    },
-    {
-      label: t('nav.nutrition'),
-      icon: Utensils,
-      onClick: () => navigate('/nutrition'),
-      bg: 'bg-[#FFF1F2]',
-      fg: 'text-[#E11D48]',
-    },
-    {
-      label: t('nav.planShort'),
-      icon: CalendarCheck,
-      onClick: () => navigate('/todo'),
-      bg: 'bg-[#EEF2FF]',
-      fg: 'text-[#4338CA]',
-    },
-    {
-      label: t('nav.body'),
-      icon: Scale,
-      onClick: () => navigate('/body'),
-      bg: 'bg-[#F5F3FF]',
-      fg: 'text-[#7C3AED]',
-    },
-    {
-      label: t('nav.coach'),
-      icon: Bot,
-      onClick: () => navigate('/coach'),
-      bg: 'bg-[#ECFEFF]',
-      fg: 'text-[#0E7490]',
-    },
-  ];
+  const featuredRoutine = userRoutines[0] || null;
 
   return (
-    <div className="space-y-7">
-      {/* 1. Royal Violet Hero + Floating White 4-Action Quick Dock (Figma Screens 01 & 13) */}
-      <section className="relative">
-        <div className="royal-hero-gradient rounded-[26px] px-5 pt-6 pb-12 sm:px-7 sm:pt-7 sm:pb-14 text-white royal-card-shadow">
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
-            <div className="space-y-2">
-              <div className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.08em] text-white/75">
-                <Sparkles className="w-3.5 h-3.5 text-[#C4B5FD]" />
-                <span>{t('workouts.weeklyTonnageLabel')}</span>
-              </div>
-
-              <div className="flex flex-wrap items-baseline gap-3">
-                <h1 className="text-[32px] sm:text-[38px] font-extrabold tracking-tight tabular-nums leading-none">
-                  {formattedHeroTonnage}
-                </h1>
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/15 text-xs font-semibold text-white backdrop-blur-xs">
-                  <Flame className="w-3.5 h-3.5 text-[#34D399]" />
-                  <span>
-                    {weeklyMetrics.streak} {t('workouts.streakDays')}
-                  </span>
-                </div>
-                <span className="text-xs font-medium text-white/75">
-                  · {weeklyMetrics.weekSessions} {t('workouts.sessionsCountLabel')}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={handleStartQuickEmptyWorkout}
-                className="min-h-[44px] px-4 rounded-[14px] bg-white text-[#3B0CA3] hover:bg-[#F5F3FF] font-bold text-sm inline-flex items-center gap-2 shadow-sm transition-colors cursor-pointer"
-              >
-                <Play className="w-4 h-4 fill-current" />
-                <span>{t('workouts.startEmptyWorkout')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingRoutine(null);
-                  setIsCreateRoutineOpen(true);
-                }}
-                className="min-h-[44px] px-4 rounded-[14px] bg-white/15 hover:bg-white/25 text-white border border-white/25 font-semibold text-sm inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{t('workouts.newRoutineFigma')}</span>
-              </button>
-            </div>
-          </div>
+    <div className="space-y-4">
+      {/* Compact Page Header */}
+      <header className="flex items-center justify-between gap-3">
+        <div className="flex items-baseline gap-2.5 min-w-0">
+          <h1 className="text-[22px] sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)] truncate">
+            {t('workouts.title')}
+          </h1>
+          {activeStreakDays > 0 && (
+            <span className="text-xs font-semibold tabular-nums text-[var(--text-secondary)] shrink-0">
+              · {activeStreakDays} {t('workouts.streakDays')}
+            </span>
+          )}
         </div>
 
-        {/* Floating White 4-Action Dock */}
-        <div className="-mt-7 mx-3 sm:mx-6 bg-white rounded-[20px] border border-[#ECEAF6] royal-float-shadow p-2.5 sm:p-3 grid grid-cols-4 gap-1.5">
-          {[
-            {
-              label: t('workouts.startShort'),
-              icon: Dumbbell,
-              onClick: handleStartQuickEmptyWorkout,
-              pillBg: 'bg-[#F0EFFE]',
-              pillFg: 'text-[#6D28D9]',
-            },
-            {
-              label: t('nav.programs'),
-              icon: FolderKanban,
-              onClick: goToPrograms,
-              pillBg: 'bg-[#EEF2FF]',
-              pillFg: 'text-[#4338CA]',
-            },
-            {
-              label: t('nav.history'),
-              icon: Calendar,
-              onClick: () => navigate('/history'),
-              pillBg: 'bg-[#ECFEFF]',
-              pillFg: 'text-[#0891B2]',
-            },
-            {
-              label: t('nav.coach'),
-              icon: Bot,
-              onClick: () => navigate('/coach'),
-              pillBg: 'bg-[#ECFDF5]',
-              pillFg: 'text-[#059669]',
-            },
-          ].map((act) => {
-            const Icon = act.icon;
-            return (
-              <button
-                key={act.label}
-                type="button"
-                onClick={act.onClick}
-                className="flex flex-col items-center justify-center gap-1.5 py-2 px-1 rounded-[14px] hover:bg-[#F8F7FC] transition-colors cursor-pointer"
-              >
-                <span
-                  className={`w-9 h-9 rounded-[12px] ${act.pillBg} ${act.pillFg} flex items-center justify-center`}
-                >
-                  <Icon className="w-4 h-4" />
-                </span>
-                <span className="text-[11px] font-semibold text-[#1E1B4B] truncate max-w-full">
-                  {act.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => navigate('/history')}
+          title={t('nav.history')}
+          aria-label={t('nav.history')}
+        >
+          <History className="w-4 h-4" />
+          <span className="hidden sm:inline">{t('nav.history')}</span>
+        </Button>
+      </header>
 
-      {/* 2. Secondary Tools Dock (Exercises, Progress, Nutrition, Plan, Body) */}
-      <Card className="p-3 sm:p-4">
-        <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
-          {gymTools
-            .filter(
-              (tool) =>
-                tool.label !== t('nav.programs') &&
-                tool.label !== t('nav.history') &&
-                tool.label !== t('nav.coach')
-            )
-            .map((tool) => {
-              const Icon = tool.icon;
-              return (
-                <button
-                  key={tool.label}
-                  type="button"
-                  onClick={tool.onClick}
-                  className="flex flex-col items-center gap-1.5 py-2 px-1 rounded-[14px] hover:bg-[#F8F7FC] transition-colors cursor-pointer group"
-                >
-                  <span
-                    className={`w-10 h-10 rounded-[13px] ${tool.bg} ${tool.fg} flex items-center justify-center transition-transform group-hover:-translate-y-0.5`}
-                  >
-                    <Icon className="w-[18px] h-[18px]" />
-                  </span>
-                  <span className="text-[11px] font-semibold text-[#1E1B4B] text-center leading-tight line-clamp-1">
-                    {tool.label}
-                  </span>
-                </button>
-              );
-            })}
-        </div>
-      </Card>
-
-      {/* 3. Active Personal Program Split Section (Indigo + Teal Cards with Auto-Save Badge) */}
-      {activeProgram ? (
-        <Card className="p-5 sm:p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-[#F0EFFE] text-[#6D28D9] border border-[#DDD6FE]">
-                  {t('programs.activeBadge')}
-                </span>
-              </div>
-
-              <h2 className="text-[20px] sm:text-[22px] font-bold tracking-tight text-[#1E1B4B]">
-                {activeProgram.name}
-              </h2>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {activeProgramDays.length > 1 && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setIsSplitExpanded((prev) => !prev)}
-                >
-                  {isSplitExpanded ? t('workouts.hideDays') : t('workouts.selectDay')}
-                </Button>
-              )}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setSelectedProgramPreview(activeProgram)}
-              >
-                {t('workouts.openProgram')}
-              </Button>
-            </div>
+      {/* ONE State-Driven Primary Card Above the Fold */}
+      {activeWorkout ? (
+        /* State 1: Active Workout In Progress */
+        <Card className="p-4 sm:p-5 space-y-4 border-[var(--accent-primary)]/45">
+          <div className="flex items-center justify-between gap-2">
+            <Badge variant="success" size="sm">
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-ok)] animate-pulse" />
+              <span>{t('workouts.activeSessionBanner')}</span>
+            </Badge>
+            <span className="text-xs font-semibold tabular-nums text-[var(--text-secondary)]">
+              {formatWeight(liveVolume, unitPref)}
+            </span>
           </div>
 
-          {/* Indigo + Teal Split Feature Cards (Figma Screen 01 & 13) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
-            {currentProgramDay && (
-              <div className="lg:col-span-7 indigo-card-gradient rounded-[20px] p-5 text-white flex flex-col justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="text-[11px] font-semibold uppercase tracking-[0.07em] text-white/75">
-                    {t('workouts.dayOf', {
-                      day: selectedProgramDayIndex + 1,
-                      total: activeProgramDays.length,
-                    })}
-                  </div>
-                  <div className="text-[19px] font-bold leading-snug">
-                    {currentProgramDay.name}
-                  </div>
-                  <div className="text-[13px] text-white/80">
-                    {t('workouts.exercisesCountShort', {
-                      count: currentProgramDay.exercises?.length || 0,
-                    })}
-                  </div>
-                </div>
+          <div>
+            <h2 className="text-lg font-extrabold tracking-tight text-[var(--text-primary)]">
+              {activeWorkout.name}
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
+              {activeWorkout.exercises.reduce(
+                (s, e) => s + e.sets.filter((st) => st.completed).length,
+                0
+              )}{' '}
+              / {activeWorkout.exercises.reduce((s, e) => s + e.sets.length, 0)}{' '}
+              {t('summary.setsShort')} ·{' '}
+              {t('workouts.exercisesCountShort', {
+                count: activeWorkout.exercises.length,
+              })}
+            </p>
+          </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleStartProgramDay(activeProgram, currentProgramDay)}
-                    className="h-10 px-4 rounded-[12px] bg-white text-[#1B1145] hover:bg-[#F5F3FF] font-bold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>{t('programs.startWorkout')}</span>
-                  </button>
-                </div>
-              </div>
+          <Button
+            variant="primary"
+            size="lg"
+            className="w-full"
+            onClick={openActiveSheet}
+          >
+            <Play className="w-4 h-4 fill-current" />
+            <span>{t('workouts.resumeWorkout')}</span>
+          </Button>
+        </Card>
+      ) : activeProgram && currentProgramDay ? (
+        /* State 2: Active Program Today's Session */
+        <Card className="p-4 sm:p-5 space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedProgramPreview(activeProgram)}
+              className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--accent-primary)] truncate text-left cursor-pointer"
+            >
+              {activeProgram.name} ·{' '}
+              <span className="tabular-nums">
+                {t('workouts.dayOf', {
+                  day: selectedProgramDayIndex + 1,
+                  total: activeProgramDays.length,
+                })}
+              </span>
+            </button>
+
+            {activeProgramDays.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setIsSplitExpanded((prev) => !prev)}
+                className="min-h-[34px] px-2.5 rounded-[8px] text-xs font-semibold text-[var(--accent-primary)] hover:bg-[var(--accent-muted)] inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
+              >
+                <span>{isSplitExpanded ? t('workouts.hideDays') : t('workouts.changeDay')}</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    isSplitExpanded ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
             )}
-
-            {/* Next Day / Recovery Teal Accent Card */}
-            <div className="lg:col-span-5 teal-card-gradient rounded-[20px] p-5 text-white flex flex-col justify-between gap-3">
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.07em] text-white/85">
-                  <Activity className="w-3.5 h-3.5" />
-                  <span>{t('programs.tabInstalled')}</span>
-                </div>
-                {activeProgramDays.length > 1 ? (
-                  <>
-                    <div className="text-[16px] font-bold leading-snug">
-                      {activeProgramDays[(selectedProgramDayIndex + 1) % activeProgramDays.length]?.name}
-                    </div>
-                    <div className="text-[12px] text-white/85">
-                      {t('workouts.exercisesCountShort', {
-                        count:
-                          activeProgramDays[
-                            (selectedProgramDayIndex + 1) % activeProgramDays.length
-                          ]?.exercises?.length || 0,
-                      })}
-                    </div>
-                  </>
-                ) : (
-                  <div className="text-[14px] font-semibold text-white/95">
-                    {t('programs.personalCopyAutoSave')}
-                  </div>
-                )}
-              </div>
-
-              {activeProgramDays.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSelectedProgramDayIndex(
-                      (selectedProgramDayIndex + 1) % activeProgramDays.length
-                    )
-                  }
-                  className="self-start h-9 px-3.5 rounded-[10px] bg-white/20 hover:bg-white/30 text-white text-xs font-semibold transition-colors cursor-pointer"
-                >
-                  {t('workouts.selectDay')} →
-                </button>
-              )}
-            </div>
           </div>
 
-          {isSplitExpanded && activeProgramDays.length > 0 && (
-            <div className="pt-3 border-t border-[#ECEAF6] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+          {/* Day Switcher Popover/Accordion */}
+          {isSplitExpanded && activeProgramDays.length > 1 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-2 rounded-[12px] bg-[var(--bg-well)] border border-[var(--border-subtle)]">
               {activeProgramDays.map((day, idx) => {
                 const isSelected = idx === selectedProgramDayIndex;
                 return (
                   <button
                     key={day.day_number || idx}
                     type="button"
-                    onClick={() => setSelectedProgramDayIndex(idx)}
-                    className={`min-h-[44px] px-3.5 py-2.5 rounded-[12px] border text-left transition-colors cursor-pointer ${
+                    onClick={() => {
+                      setSelectedProgramDayIndex(idx);
+                      setIsSplitExpanded(false);
+                      selectProgramDayMutation.mutate(idx);
+                    }}
+                    className={`min-h-[42px] px-3 py-2 rounded-[10px] border text-left transition-colors cursor-pointer ${
                       isSelected
-                        ? 'bg-[#F0EFFE] border-[#6D28D9] text-[#6D28D9]'
-                        : 'bg-[#F8F7FC] border-[#ECEAF6] text-[#1E1B4B] hover:border-[#C4B5FD]'
+                        ? 'bg-[var(--bg-surface)] border-[var(--accent-primary)] text-[var(--text-primary)]'
+                        : 'bg-transparent border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/60'
                     }`}
                   >
-                    <div className="text-[13px] font-semibold truncate">
-                      {t('workouts.dayOf', {
-                        day: idx + 1,
-                        total: activeProgramDays.length,
-                      })}{' '}
-                      · {day.name}
+                    <div className="text-xs font-bold truncate">
+                      {idx + 1}. {day.name}
                     </div>
-                    <div className="text-[12px] text-[#6B7280] mt-0.5 truncate">
+                    <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
                       {t('workouts.exercisesCountShort', {
                         count: day.exercises?.length || 0,
                       })}
@@ -803,120 +601,304 @@ export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms
                   </button>
                 );
               })}
+
+              {installedPrograms.length > 1 && (
+                <div className="sm:col-span-2 pt-1.5 mt-1 border-t border-[var(--border-subtle)] flex flex-wrap items-center gap-1.5">
+                  {installedPrograms.map((item) => {
+                    if (!item.program) return null;
+                    const isAct = item.program.id === activeProgram.id;
+                    return (
+                      <button
+                        key={item.user_program.id}
+                        type="button"
+                        disabled={setActiveProgramMutation.isPending || isAct}
+                        onClick={() => setActiveProgramMutation.mutate(item.user_program.id)}
+                        className={`h-8 px-2.5 rounded-[8px] border text-[11px] font-semibold cursor-pointer transition-colors ${
+                          isAct
+                            ? 'bg-[var(--cta-bg)] border-[var(--cta-bg)] text-[var(--cta-fg)]'
+                            : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {item.program.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
-          {installedPrograms.length > 1 && (
-            <div className="pt-3 border-t border-[#ECEAF6] flex flex-wrap items-center gap-2">
-              <span className="text-[12px] font-medium text-[#6B7280] mr-1">
-                {t('programs.tabInstalled')}:
-              </span>
-              {installedPrograms.map((item) => {
-                if (!item.program) return null;
-                const isAct = item.program.id === activeProgram.id;
-                return (
-                  <button
-                    key={item.user_program.id}
-                    type="button"
-                    disabled={setActiveProgramMutation.isPending || isAct}
-                    onClick={() => setActiveProgramMutation.mutate(item.user_program.id)}
-                    className={`h-[34px] px-3 rounded-[10px] border text-[12px] font-semibold transition-colors cursor-pointer ${
-                      isAct
-                        ? 'bg-[#6D28D9] border-[#6D28D9] text-white'
-                        : 'bg-[#F8F7FC] border-[#ECEAF6] text-[#6B7280] hover:text-[#1E1B4B]'
-                    }`}
-                  >
-                    {item.program.name}
-                  </button>
+          <div>
+            <h2 className="text-[19px] font-extrabold tracking-tight text-[var(--text-primary)] leading-snug">
+              {currentProgramDay.name}
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
+              {(() => {
+                const totalSets = (currentProgramDay.exercises || []).reduce(
+                  (acc, ex) =>
+                    acc +
+                    (ex.target_sets ||
+                      (typeof (ex as { sets?: number }).sets === 'number'
+                        ? (ex as { sets?: number }).sets!
+                        : 3)),
+                  0
                 );
-              })}
+                return t('workouts.workingSetsCount', {
+                  count: totalSets,
+                  sets: totalSets,
+                  mins: Math.max(20, (currentProgramDay.exercises?.length || 0) * 9),
+                });
+              })()}
+            </p>
+          </div>
+
+          {/* First 3-4 Exercises Preview with Clickable Thumbnails & Honest Ranges */}
+          {currentProgramDay.exercises && currentProgramDay.exercises.length > 0 && (
+            <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+              {currentProgramDay.exercises.slice(0, 4).map((ex, idx) => (
+                <button
+                  key={`${ex.exercise_id}-${idx}`}
+                  type="button"
+                  onClick={() =>
+                    setInspectingExercise({
+                      id: ex.exercise_id,
+                      name: ex.exercise_name,
+                    })
+                  }
+                  className="w-full py-2 flex items-center justify-between gap-3 text-[13px] text-left group cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <ExerciseThumbnail
+                      exerciseName={ex.exercise_name}
+                      exerciseId={ex.exercise_id}
+                      size="xs"
+                    />
+                    <span className="text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] transition-colors font-medium truncate">
+                      {ex.exercise_name}
+                    </span>
+                  </div>
+                  <span className="text-[var(--text-secondary)] font-semibold tabular-nums shrink-0">
+                    {ex.target_sets || 3} ×{' '}
+                    {formatRepsPrescription(ex.target_reps_min, ex.target_reps_max)}
+                  </span>
+                </button>
+              ))}
+              {currentProgramDay.exercises.length > 4 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedProgramPreview(activeProgram)}
+                  className="w-full py-1.5 text-left text-xs font-semibold text-[var(--accent-primary)] hover:underline tabular-nums cursor-pointer"
+                >
+                  + {currentProgramDay.exercises.length - 4}{' '}
+                  {t('programs.exercises')}
+                </button>
+              )}
             </div>
           )}
+
+          <Button
+            variant="primary"
+            size="lg"
+            className="w-full"
+            onClick={() => handleStartProgramDay(activeProgram, currentProgramDay)}
+          >
+            <Play className="w-4 h-4 fill-current" />
+            <span>{t('programs.startWorkout')}</span>
+          </Button>
+        </Card>
+      ) : featuredRoutine ? (
+        /* State 3: Featured Custom Routine */
+        <Card className="p-4 sm:p-5 space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[var(--text-secondary)]">
+              {t('workouts.myRoutines')}
+            </span>
+            <span className="text-xs text-[var(--text-muted)] tabular-nums">
+              {t('workouts.approxMinutes', {
+                mins: Math.max(15, featuredRoutine.exercises.length * 8),
+              })}
+            </span>
+          </div>
+
+          <div>
+            <h2 className="text-[19px] font-extrabold tracking-tight text-[var(--text-primary)]">
+              {featuredRoutine.name}
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
+              {t('routines.exercisesCount', { count: featuredRoutine.exercises.length })}
+            </p>
+          </div>
+
+          {featuredRoutine.exercises.length > 0 && (
+            <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+              {featuredRoutine.exercises.slice(0, 3).map((ex, idx) => (
+                <button
+                  key={`${ex.exercise_id}-${idx}`}
+                  type="button"
+                  onClick={() =>
+                    setInspectingExercise({
+                      id: ex.exercise_id,
+                      name: ex.exercise_name,
+                    })
+                  }
+                  className="w-full py-2 flex items-center justify-between gap-3 text-[13px] text-left group cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <ExerciseThumbnail
+                      exerciseName={ex.exercise_name}
+                      exerciseId={ex.exercise_id}
+                      size="xs"
+                    />
+                    <span className="text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] transition-colors font-medium truncate">
+                      {ex.exercise_name}
+                    </span>
+                  </div>
+                  <span className="text-[var(--text-secondary)] font-semibold tabular-nums shrink-0">
+                    {ex.target_sets || 3} ×{' '}
+                    {formatRepsPrescription(ex.target_reps_min, ex.target_reps_max)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <Button
+            variant="primary"
+            size="lg"
+            className="w-full"
+            onClick={() => handleStartRoutine(featuredRoutine)}
+          >
+            <Play className="w-4 h-4 fill-current" />
+            <span>{t('workouts.startFromRoutine')}</span>
+          </Button>
         </Card>
       ) : (
-        <EmptyStateCard
-          eyebrow={t('programs.activeBadge')}
-          title={t('programs.noActive')}
-          description={t('programs.noActiveDesc')}
-          actionLabel={t('workouts.browseLibraryBtn')}
-          onAction={goToPrograms}
-        />
+        /* State 4: Calm Welcome Card for New / Empty Profile (zero fake streaks or 0 kg counters!) */
+        <Card className="p-5 space-y-4">
+          <div className="space-y-1.5">
+            <h2 className="text-[19px] font-extrabold tracking-tight text-[var(--text-primary)]">
+              {t('workouts.welcomeTitle')}
+            </h2>
+            <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+              {t('workouts.welcomeSubtitle')}
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <Button variant="primary" size="lg" className="w-full" onClick={goToPrograms}>
+              <FolderKanban className="w-4 h-4" />
+              <span>{t('workouts.chooseProgramBtn')}</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="md"
+              className="w-full"
+              onClick={handleStartQuickEmptyWorkout}
+            >
+              <Plus className="w-4 h-4" />
+              <span>{t('workouts.startEmptyWorkout')}</span>
+            </Button>
+          </div>
+        </Card>
       )}
 
-      {/* 4. My Routines Section */}
-      <section className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h2 className="text-[20px] font-bold tracking-tight text-[#1E1B4B]">
-            {t('workouts.myRoutines')}
+      {/* Compact 2-Button Secondary Action Row */}
+      {(activeWorkout || activeProgram || featuredRoutine) && (
+        <div className="grid grid-cols-2 gap-2.5">
+          <Button variant="outline" size="md" onClick={handleStartQuickEmptyWorkout}>
+            <Plus className="w-4 h-4" />
+            <span>{t('workouts.withoutTemplate')}</span>
+          </Button>
+          <Button variant="outline" size="md" onClick={goToPrograms}>
+            <FolderKanban className="w-4 h-4" />
+            <span>{t('nav.programs')}</span>
+          </Button>
+        </div>
+      )}
+
+      {/* My Routines Clean Divider List */}
+      <section className="space-y-2.5 pt-1">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-[var(--text-secondary)]">
+            {userRoutines.length > 0 ? t('workouts.myRoutines') : t('routines.systemLibrary')}
           </h2>
 
-          <div className="flex items-center gap-2 flex-1 sm:max-w-md">
-            <div className="flex-1 min-w-0">
-              <Input
-                placeholder={t('workouts.searchTemplatesInput')}
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                startContent={<Search className="w-4 h-4 text-[#94A3B8]" />}
-                size="sm"
-              />
-            </div>
-
-            {userRoutines.length > 1 && (
+          <div className="flex items-center gap-1.5">
+            {isReorderMode && (
               <Button
-                variant={isReorderMode ? 'primary' : 'outline'}
-                size="sm"
-                onClick={() => setIsReorderMode((prev) => !prev)}
-                className="shrink-0"
+                variant="primary"
+                size="xs"
+                onClick={() => setIsReorderMode(false)}
               >
-                {isReorderMode ? (
-                  <>
-                    <Check className="w-3.5 h-3.5" />
-                    <span>{t('workouts.reorderDone')}</span>
-                  </>
-                ) : (
-                  <>
-                    <ArrowUpDown className="w-3.5 h-3.5" />
-                    <span>{t('workouts.reorderMy')}</span>
-                  </>
-                )}
+                <Check className="w-3.5 h-3.5" />
+                <span>{t('workouts.reorderDone')}</span>
               </Button>
             )}
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                setEditingRoutine(null);
+                setIsCreateRoutineOpen(true);
+              }}
+            >
+              <Plus className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+              <span>{t('workouts.createRoutineShort')}</span>
+            </Button>
           </div>
         </div>
 
-        {isReorderMode && !searchQuery.trim() && userRoutines.length > 1 && (
-          <div className="px-3.5 py-2.5 rounded-[14px] bg-[#F0EFFE] border border-[#DDD6FE] text-[#4C1D95] text-xs font-semibold flex items-center gap-2">
-            <GripVertical className="w-4 h-4 shrink-0 text-[#6D28D9]" />
-            <span>{t('workouts.reorderHint')}</span>
-          </div>
+        {(baseRoutinesList.length > 3 || Boolean(searchQuery)) && (
+          <Input
+            placeholder={t('workouts.searchTemplatesInput')}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            startContent={<Search className="w-4 h-4 text-[var(--text-muted)]" />}
+            size="sm"
+          />
         )}
 
         {isRoutinesLoading ? (
-          <LoadingStateCard eyebrow={t('workouts.myRoutines')} title={t('common.loading')} />
+          <LoadingStateCard title={t('common.loading')} />
         ) : filteredRoutines.length === 0 ? (
-          <EmptyStateCard
-            title={t('workouts.emptyRoutinesTitle')}
-            description={searchQuery ? t('workouts.searchNoResults') : t('workouts.noRoutinesHint')}
-            actionLabel={t('workouts.newRoutineFigma')}
-            onAction={() => {
-              setEditingRoutine(null);
-              setIsCreateRoutineOpen(true);
-            }}
-            secondaryActionLabel={t('workouts.browseLibraryBtn')}
-            onSecondaryAction={goToPrograms}
-          />
+          <Card className="p-5 text-center space-y-3">
+            <p className="text-sm text-[var(--text-secondary)]">
+              {searchQuery ? t('workouts.searchNoResults') : t('workouts.noRoutinesHint')}
+            </p>
+            {!searchQuery && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setEditingRoutine(null);
+                  setIsCreateRoutineOpen(true);
+                }}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{t('workouts.newRoutineFigma')}</span>
+              </Button>
+            )}
+          </Card>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <Card className="divide-y divide-[var(--border-subtle)] overflow-visible">
             {filteredRoutines.map((routine) => {
               const estMinutes = Math.max(15, routine.exercises.length * 8);
               const orderIndex = userRoutines.findIndex((r) => r.id === routine.id);
               const totalUserRoutines = userRoutines.length;
-              const canDrag = !searchQuery.trim() && totalUserRoutines > 1;
+              // CRITICAL: HTML5 drag strictly disabled unless isReorderMode is explicitly active!
+              const canDrag =
+                isReorderMode &&
+                !isSystemRoutine(routine) &&
+                !searchQuery.trim() &&
+                totalUserRoutines > 1;
               const isDragTarget =
-                dragOverRoutineId === routine.id && draggedRoutineId !== routine.id;
+                canDrag &&
+                dragOverRoutineId === routine.id &&
+                draggedRoutineId !== routine.id;
+              const isCloningThis = cloningRoutineId === routine.id;
 
               return (
-                <Card
+                <div
                   key={routine.id}
                   draggable={canDrag}
                   onDragStart={(e) => {
@@ -926,7 +908,8 @@ export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms
                     e.dataTransfer.setData('text/plain', routine.id);
                   }}
                   onDragOver={(e) => {
-                    if (!canDrag || !draggedRoutineId || draggedRoutineId === routine.id) return;
+                    if (!canDrag || !draggedRoutineId || draggedRoutineId === routine.id)
+                      return;
                     e.preventDefault();
                     e.dataTransfer.dropEffect = 'move';
                     if (dragOverRoutineId !== routine.id) {
@@ -939,6 +922,7 @@ export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms
                     }
                   }}
                   onDrop={(e) => {
+                    if (!canDrag) return;
                     e.preventDefault();
                     const src = draggedRoutineId || e.dataTransfer.getData('text/plain');
                     setDraggedRoutineId(null);
@@ -951,203 +935,209 @@ export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms
                     setDraggedRoutineId(null);
                     setDragOverRoutineId(null);
                   }}
-                  className={`p-5 flex flex-col justify-between gap-4 transition-all ${
-                    isDragTarget
-                      ? 'border-2 border-[#6D28D9] ring-2 ring-[#C4B5FD]/50 bg-[#F8F7FC]'
-                      : isReorderMode
-                      ? 'border-[#C4B5FD] cursor-grab active:cursor-grabbing'
-                      : 'hover:border-[#C4B5FD]'
+                  className={`px-4 py-3 flex items-center justify-between gap-2.5 transition-colors ${
+                    isDragTarget ? 'bg-[var(--accent-muted)]' : ''
                   } ${draggedRoutineId === routine.id ? 'opacity-50' : ''}`}
                 >
-                  <div className="space-y-3">
-                    <div className="flex items-start justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRoutinePreview(routine)}
+                    className="min-w-0 flex-1 text-left cursor-pointer group py-0.5"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {canDrag && (
+                        <GripVertical className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                      )}
+                      <span className="text-[15px] font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] transition-colors truncate">
+                        {routine.name}
+                      </span>
+                    </div>
+                    <div className="text-xs text-[var(--text-secondary)] mt-0.5 truncate tabular-nums">
+                      {t('routines.exercisesCount', { count: routine.exercises.length })} ·{' '}
+                      {t('workouts.approxMinutes', { mins: estMinutes })}
+                    </div>
+                  </button>
+
+                  {isReorderMode && !isSystemRoutine(routine) && !searchQuery.trim() ? (
+                    <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => setSelectedRoutinePreview(routine)}
-                        className="text-left min-w-0 cursor-pointer group flex-1"
+                        disabled={orderIndex <= 0}
+                        onClick={() => handleMoveRoutine(routine.id, 'up')}
+                        className="w-10 h-10 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-well)] text-[var(--text-primary)] disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                        title={t('routines.moveUp')}
+                        aria-label={t('routines.moveUp')}
                       >
-                        <div className="flex items-center gap-2 min-w-0">
-                          {isReorderMode && orderIndex >= 0 && (
-                            <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-[#F0EFFE] text-[#6D28D9] border border-[#DDD6FE] shrink-0">
-                              <GripVertical className="w-3 h-3" />#{orderIndex + 1}
-                            </span>
-                          )}
-                          <h3 className="text-[17px] font-bold text-[#1E1B4B] group-hover:text-[#6D28D9] transition-colors leading-snug truncate">
-                            {routine.name}
-                          </h3>
-                        </div>
-                        <div className="text-[12px] font-medium text-[#6B7280] mt-1">
-                          {t('routines.exercisesCount', { count: routine.exercises.length })} ·{' '}
-                          {t('workouts.approxMinutes', { mins: estMinutes })}
-                        </div>
+                        <ArrowUp className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={orderIndex === totalUserRoutines - 1}
+                        onClick={() => handleMoveRoutine(routine.id, 'down')}
+                        className="w-10 h-10 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-well)] text-[var(--text-primary)] disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                        title={t('routines.moveDown')}
+                        aria-label={t('routines.moveDown')}
+                      >
+                        <ArrowDown className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1 shrink-0 relative">
+                      <button
+                        type="button"
+                        onClick={() => handleStartRoutine(routine)}
+                        className="w-11 h-11 rounded-[10px] bg-[var(--bg-well)] hover:bg-[var(--accent-muted)] border border-[var(--border-subtle)] text-[var(--accent-primary)] flex items-center justify-center transition-colors cursor-pointer"
+                        title={t('workouts.startShort')}
+                        aria-label={`${t('workouts.startShort')} ${routine.name}`}
+                      >
+                        <Play className="w-4 h-4 fill-current" />
                       </button>
 
-                      {isReorderMode && !searchQuery.trim() && (
-                        <div className="flex items-center gap-1 shrink-0">
-                          {orderIndex > 1 && (
-                            <Button
-                              isIconOnly
-                              size="xs"
-                              variant="outline"
-                              onClick={() => handleMoveRoutine(routine.id, 'top')}
-                              title={t('workouts.moveToFirst')}
-                              aria-label={t('workouts.moveToFirst')}
-                            >
-                              <ChevronsUp className="w-3.5 h-3.5" />
-                            </Button>
-                          )}
-                          <Button
-                            isIconOnly
-                            size="xs"
-                            variant="outline"
-                            disabled={orderIndex <= 0}
-                            onClick={() => handleMoveRoutine(routine.id, 'up')}
-                            title={t('routines.moveUp')}
-                            aria-label={t('routines.moveUp')}
-                          >
-                            <ArrowUp className="w-3.5 h-3.5" />
-                          </Button>
-                          <Button
-                            isIconOnly
-                            size="xs"
-                            variant="outline"
-                            disabled={orderIndex === totalUserRoutines - 1}
-                            onClick={() => handleMoveRoutine(routine.id, 'down')}
-                            title={t('routines.moveDown')}
-                            aria-label={t('routines.moveDown')}
-                          >
-                            <ArrowDown className="w-3.5 h-3.5" />
-                          </Button>
-                        </div>
-                      )}
-                    </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenMenuRoutineId((prev) =>
+                            prev === routine.id ? null : routine.id
+                          )
+                        }
+                        className="w-11 h-11 rounded-[10px] hover:bg-[var(--bg-well)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
+                        aria-label={t('nav.more')}
+                      >
+                        <MoreHorizontal className="w-4 h-4" />
+                      </button>
 
-                    <div className="border-t border-[#ECEAF6]" />
-
-                    <div className="space-y-2">
-                      {routine.exercises.slice(0, 4).map((ex, idx) => (
-                        <div
-                          key={`${ex.exercise_id}-${idx}`}
-                          className="flex items-center gap-2.5 min-w-0"
-                        >
-                          <ExerciseThumbnail
-                            exerciseName={ex.exercise_name}
-                            fallbackMuscle={ex.primary_muscle_group}
-                            size="xs"
+                      {openMenuRoutineId === routine.id && (
+                        <>
+                          <div
+                            className="fixed inset-0 z-20"
+                            onClick={() => setOpenMenuRoutineId(null)}
                           />
-                          <span className="text-[13px] font-medium text-[#1E1B4B] leading-snug truncate">
-                            {ex.target_sets} × {ex.exercise_name}
-                          </span>
-                        </div>
-                      ))}
-                      {routine.exercises.length > 4 && (
-                        <div className="text-[12px] font-semibold text-[#6D28D9] pl-9">
-                          + {routine.exercises.length - 4}
-                        </div>
+                          <div className="absolute right-0 top-12 z-30 w-52 p-1.5 rounded-[14px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shadow-xl space-y-0.5 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuRoutineId(null);
+                                setSelectedRoutinePreview(routine);
+                              }}
+                              className="w-full min-h-[38px] px-2.5 rounded-[10px] hover:bg-[var(--bg-well)] text-[var(--text-primary)] flex items-center gap-2 text-left font-medium cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                              <span>{t('workouts.openProgram')}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuRoutineId(null);
+                                setEditingRoutine(routine);
+                                setIsCreateRoutineOpen(true);
+                              }}
+                              className="w-full min-h-[38px] px-2.5 rounded-[10px] hover:bg-[var(--bg-well)] text-[var(--text-primary)] flex items-center gap-2 text-left font-medium cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                              <span>
+                                {isSystemRoutine(routine)
+                                  ? t('routines.customize')
+                                  : t('common.edit')}
+                              </span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isCloningThis}
+                              onClick={() => {
+                                setOpenMenuRoutineId(null);
+                                cloneRoutineMutation.mutate(routine);
+                              }}
+                              className="w-full min-h-[38px] px-2.5 rounded-[10px] hover:bg-[var(--bg-well)] text-[var(--text-primary)] disabled:opacity-50 flex items-center gap-2 text-left font-medium cursor-pointer"
+                            >
+                              <Copy className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                              <span>{t('workouts.duplicateRoutine')}</span>
+                            </button>
+
+                            {!isSystemRoutine(routine) && userRoutines.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuRoutineId(null);
+                                  setIsReorderMode(true);
+                                }}
+                                className="w-full min-h-[38px] px-2.5 rounded-[10px] hover:bg-[var(--bg-well)] text-[var(--text-primary)] flex items-center gap-2 text-left font-medium cursor-pointer"
+                              >
+                                <ArrowUpDown className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                                <span>{t('workouts.reorderMy')}</span>
+                              </button>
+                            )}
+
+                            {!isSystemRoutine(routine) && (
+                              <>
+                                <div className="my-1 border-t border-[var(--border-subtle)]" />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuRoutineId(null);
+                                    setRoutinePendingDelete(routine);
+                                  }}
+                                  className="w-full min-h-[38px] px-2.5 rounded-[10px] hover:bg-[var(--status-err-bg)] text-[var(--status-err)] flex items-center gap-2 text-left font-semibold cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>{t('common.delete')}</span>
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </>
                       )}
                     </div>
-
-                    {routine.notes && (
-                      <p className="text-[12px] text-[#6B7280] bg-[#F8F7FC] px-3 py-2 rounded-[10px] border border-[#ECEAF6] leading-relaxed line-clamp-2">
-                        {routine.notes}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={() => handleStartRoutine(routine)}
-                      className="flex-1"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      {t('workouts.startShort')}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      isIconOnly
-                      onClick={() => {
-                        setEditingRoutine(routine);
-                        setIsCreateRoutineOpen(true);
-                      }}
-                      title={t('workouts.editShort')}
-                      aria-label={t('workouts.editShort')}
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      isIconOnly
-                      onClick={() => cloneRoutineMutation.mutate(routine)}
-                      isLoading={cloneRoutineMutation.isPending}
-                      title={t('workouts.copyShort')}
-                      aria-label={t('workouts.copyShort')}
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      isIconOnly
-                      onClick={() => deleteRoutineMutation.mutate(routine.id)}
-                      isLoading={deleteRoutineMutation.isPending}
-                      title={t('common.delete')}
-                      aria-label={t('common.delete')}
-                    >
-                      <Trash2 className="w-3.5 h-3.5 text-[#EF4444]" />
-                    </Button>
-                  </div>
-                </Card>
+                  )}
+                </div>
               );
             })}
-          </div>
+          </Card>
         )}
       </section>
 
-      {/* 5. Recent Set Notes Widget */}
-      <Card className="p-5 space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="w-8 h-8 rounded-[10px] bg-[#F0EFFE] text-[#6D28D9] flex items-center justify-center">
-              <NotebookPen className="w-4 h-4" />
-            </span>
-            <h3 className="text-[15px] font-bold text-[#1E1B4B]">
-              {t('workouts.recentNotesTitle')}
-            </h3>
-          </div>
-          <Button variant="ghost" size="xs" onClick={() => navigate('/history')}>
-            {t('nav.history')} →
-          </Button>
-        </div>
+      {/* Safe Routine Delete Confirmation Modal */}
+      <Modal
+        isOpen={Boolean(routinePendingDelete)}
+        onClose={() => setRoutinePendingDelete(null)}
+        size="sm"
+        title={t('workouts.deleteRoutineTitle')}
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="md"
+              onClick={() => setRoutinePendingDelete(null)}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              size="md"
+              isLoading={
+                Boolean(routinePendingDelete) &&
+                deletingRoutineId === routinePendingDelete?.id
+              }
+              onClick={() => {
+                if (routinePendingDelete) {
+                  deleteRoutineMutation.mutate(routinePendingDelete.id);
+                }
+              }}
+            >
+              {t('common.delete')}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+          {t('workouts.deleteRoutineDesc', {
+            name: routinePendingDelete?.name || '',
+          })}
+        </p>
+      </Modal>
 
-        {weeklyMetrics.recentNotes.length === 0 ? (
-          <p className="text-[13px] text-[#6B7280] bg-[#F8F7FC] border border-[#ECEAF6] rounded-[12px] px-3.5 py-3">
-            {t('workouts.noNotesYet')}
-          </p>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-            {weeklyMetrics.recentNotes.map((item, idx) => (
-              <div
-                key={idx}
-                className="p-3 rounded-[12px] bg-[#F8F7FC] border border-[#ECEAF6] space-y-1"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[#1E1B4B] truncate">{item.title}</span>
-                  <span className="text-[11px] font-medium text-[#6B7280] shrink-0">
-                    {item.dateLabel}
-                  </span>
-                </div>
-                <p className="text-xs text-[#6B7280] line-clamp-2">{item.note}</p>
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
-
-      {/* Modals */}
+      {/* Routine Preview Modal */}
       <RoutineDetailModal
         isOpen={Boolean(selectedRoutinePreview)}
         routine={selectedRoutinePreview}
@@ -1163,10 +1153,11 @@ export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms
         }}
         onStartWorkout={(r) => {
           setSelectedRoutinePreview(null);
-          handleStartRoutine(r as Routine);
+          void handleStartRoutine(r as Routine);
         }}
       />
 
+      {/* Routine Editor Modal */}
       <RoutineEditorModal
         isOpen={isCreateRoutineOpen}
         initialRoutine={editingRoutine}
@@ -1176,12 +1167,23 @@ export const WorkoutsPage: React.FC<WorkoutsPageProps> = ({ onNavigateToPrograms
         }}
       />
 
+      {/* Active Program Detail Modal */}
       <ProgramDetailModal
         isOpen={Boolean(selectedProgramPreview)}
         program={selectedProgramPreview}
         isActiveProgram={activeProgramData?.program?.id === selectedProgramPreview?.id}
         onClose={() => setSelectedProgramPreview(null)}
       />
+
+      {/* Quick 1-Tap Exercise Motion & Technique Modal */}
+      {inspectingExercise && (
+        <ExerciseInfoModal
+          isOpen={true}
+          onClose={() => setInspectingExercise(null)}
+          exerciseName={inspectingExercise.name}
+          exerciseId={inspectingExercise.id}
+        />
+      )}
     </div>
   );
 };

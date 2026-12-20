@@ -11,9 +11,19 @@ CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY,
     google_sub VARCHAR(255) UNIQUE NOT NULL,
     email VARCHAR(255) UNIQUE NOT NULL,
-    display_name VARCHAR(100) NOT NULL,
+    display_name VARCHAR(120) NOT NULL,
     avatar_url TEXT,
     unit_preference VARCHAR(10) NOT NULL DEFAULT 'kg',
+    height_cm DOUBLE PRECISION,
+    age INT,
+    gender VARCHAR(32),
+    target_weight_kg DOUBLE PRECISION,
+    calorie_target INT,
+    protein_target_g DOUBLE PRECISION,
+    carbs_target_g DOUBLE PRECISION,
+    fat_target_g DOUBLE PRECISION,
+    water_goal_ml INT,
+    bar_weight_kg DOUBLE PRECISION,
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL
 );
@@ -144,7 +154,15 @@ INSERT INTO exercises (id, name, primary_muscle_group, secondary_muscle_groups, 
 -- Calves
 ('90000000-0000-0000-0000-000000000001', 'Standing Calf Raise', 'calves', '{}', 'machine', 'weight_reps', false, null),
 ('90000000-0000-0000-0000-000000000002', 'Seated Calf Raise', 'calves', '{}', 'machine', 'weight_reps', false, null),
-('90000000-0000-0000-0000-000000000003', 'Calf Raise', 'calves', '{}', 'machine', 'weight_reps', false, null)
+('90000000-0000-0000-0000-000000000003', 'Calf Raise', 'calves', '{}', 'machine', 'weight_reps', false, null),
+
+-- Cardio & Mobility
+('91000000-0000-0000-0000-000000000001', 'Treadmill Running', 'cardio', '{"quads", "hamstrings", "calves"}', 'machine', 'distance_duration', false, null),
+('91000000-0000-0000-0000-000000000002', 'Stationary Cycling', 'cardio', '{"quads", "calves"}', 'machine', 'distance_duration', false, null),
+('91000000-0000-0000-0000-000000000003', 'Rowing Machine', 'cardio', '{"back", "quads", "biceps"}', 'machine', 'distance_duration', false, null),
+('91000000-0000-0000-0000-000000000004', 'Jump Rope', 'cardio', '{"calves", "shoulders"}', 'other', 'duration', false, null),
+('91000000-0000-0000-0000-000000000005', 'Incline Walking', 'cardio', '{"glutes", "calves", "hamstrings"}', 'machine', 'distance_duration', false, null),
+('91000000-0000-0000-0000-000000000006', 'Mobility & Stretching', 'full_body', '{"core", "back", "hamstrings"}', 'bodyweight', 'duration', false, null)
 ON CONFLICT (id) DO NOTHING;
 
 
@@ -158,11 +176,48 @@ CREATE TABLE IF NOT EXISTS routines (
     name VARCHAR(100) NOT NULL,
     notes TEXT,
     exercises JSONB NOT NULL DEFAULT '[]',
+    sort_order INT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_routines_user_id ON routines(user_id);
+
+CREATE TABLE IF NOT EXISTS programs (
+    id UUID PRIMARY KEY,
+    user_id UUID NOT NULL,
+    source_program_id UUID REFERENCES programs(id) ON DELETE SET NULL,
+    name VARCHAR(150) NOT NULL,
+    description TEXT,
+    split_type VARCHAR(50) NOT NULL DEFAULT 'custom',
+    days_per_week INT NOT NULL DEFAULT 3,
+    level VARCHAR(50) NOT NULL DEFAULT 'intermediate',
+    is_public BOOLEAN NOT NULL DEFAULT false,
+    author_name VARCHAR(100),
+    author_avatar_url TEXT DEFAULT '',
+    likes_count INT NOT NULL DEFAULT 0,
+    installs_count INT NOT NULL DEFAULT 0,
+    days JSONB NOT NULL DEFAULT '[]',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_programs_user_id ON programs(user_id);
+CREATE INDEX IF NOT EXISTS idx_programs_is_public ON programs(is_public);
+CREATE INDEX IF NOT EXISTS idx_programs_split_type ON programs(split_type);
+
+CREATE TABLE IF NOT EXISTS user_programs (
+    id UUID PRIMARY KEY,
+    user_id UUID NOT NULL,
+    program_id UUID NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+    custom_name VARCHAR(150),
+    is_active BOOLEAN NOT NULL DEFAULT false,
+    current_day_index INT NOT NULL DEFAULT 0,
+    installed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_programs_user_id ON user_programs(user_id);
+CREATE INDEX IF NOT EXISTS idx_user_programs_active ON user_programs(user_id, is_active);
 
 CREATE TABLE IF NOT EXISTS workouts (
     id UUID PRIMARY KEY,

@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -439,17 +440,18 @@ func (r *RuleEngineProvider) AnalyzeMealText(ctx context.Context, description st
 		}
 
 		// Detect quantity/multiplier like "2 яйца", "3 ta tuxum", "150г", "200g"
-		multiplier := 1.0
-		gramRegex := regexp.MustCompile(`(\d+)\s*(?:g|г|гр|gram|gramm)`)
-		numRegex := regexp.MustCompile(`^(\d+)\s*(?:шт|ta|pcs|dona)?`)
+		var explicitGrams float64
+		var explicitCount float64
+		gramRegex := regexp.MustCompile(`(\d+(?:\.\d+)?)\s*(?:g|г|гр|gram|gramm)`)
+		numRegex := regexp.MustCompile(`^(\d+(?:\.\d+)?)\s*(?:шт|ta|pcs|dona)?`)
 
 		if gMatch := gramRegex.FindStringSubmatch(seg); len(gMatch) > 1 {
 			if grams, err := strconv.ParseFloat(gMatch[1], 64); err == nil && grams > 0 {
-				multiplier = grams / 100.0 // relative to 100g standard
+				explicitGrams = grams
 			}
 		} else if nMatch := numRegex.FindStringSubmatch(seg); len(nMatch) > 1 {
 			if num, err := strconv.ParseFloat(nMatch[1], 64); err == nil && num > 0 {
-				multiplier = num
+				explicitCount = num
 			}
 		}
 
@@ -470,12 +472,24 @@ func (r *RuleEngineProvider) AnalyzeMealText(ctx context.Context, description st
 					name = food.nameEn
 				}
 
-				portionStr := fmt.Sprintf("%.0fg", food.baseG*multiplier)
-				if multiplier == 1.0 {
-					portionStr = fmt.Sprintf("%.0fg", food.baseG)
+				base := food.baseG
+				if base <= 0 {
+					base = 100.0
 				}
 
-				cals := int(float64(food.calories) * multiplier)
+				multiplier := 1.0
+				var portionStr string
+				if explicitGrams > 0 {
+					multiplier = explicitGrams / base
+					portionStr = fmt.Sprintf("%.0fg", math.Round(explicitGrams))
+				} else if explicitCount > 0 {
+					multiplier = explicitCount
+					portionStr = fmt.Sprintf("%.0fg", math.Round(base*multiplier))
+				} else {
+					portionStr = fmt.Sprintf("%.0fg", math.Round(base))
+				}
+
+				cals := int(math.Round(float64(food.calories) * multiplier))
 				prot := round1(food.protein * multiplier)
 				carb := round1(food.carbs * multiplier)
 				fat := round1(food.fat * multiplier)
@@ -588,7 +602,7 @@ func (r *RuleEngineProvider) AnalyzeFoodItem(text string) (coach.MealAnalysisRes
 }
 
 func round1(val float64) float64 {
-	return float64(int(val*10+0.5)) / 10.0
+	return math.Round(val*10) / 10
 }
 
 func containsCyrillic(s string) bool {

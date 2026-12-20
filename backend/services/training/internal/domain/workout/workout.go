@@ -11,16 +11,16 @@ import (
 )
 
 type Workout struct {
-	id          uuid.UUID
-	userID      uuid.UUID
-	name        string
-	routineID   *uuid.UUID
-	status      WorkoutStatus
-	startedAt   time.Time
-	finishedAt  *time.Time
-	exercises   []*WorkoutExercise
-	summary     *calc.WorkoutSummary
-	events      []WorkoutFinishedEvent
+	id         uuid.UUID
+	userID     uuid.UUID
+	name       string
+	routineID  *uuid.UUID
+	status     WorkoutStatus
+	startedAt  time.Time
+	finishedAt *time.Time
+	exercises  []*WorkoutExercise
+	summary    *calc.WorkoutSummary
+	events     []WorkoutFinishedEvent
 }
 
 func StartWorkout(userID uuid.UUID, name string, routineID *uuid.UUID, now time.Time) *Workout {
@@ -53,17 +53,24 @@ func StartFromRoutine(userID uuid.UUID, r *routine.Routine, now time.Time) *Work
 }
 
 func StartFromRoutineWithID(id uuid.UUID, userID uuid.UUID, r *routine.Routine, now time.Time) *Workout {
-	w := StartWorkoutWithID(id, userID, r.Name(), &[]uuid.UUID{r.ID()}[0], now)
+	rID := r.ID()
+	w := StartWorkoutWithID(id, userID, r.Name(), &rID, now)
 	for idx, re := range r.Exercises() {
-		we := NewWorkoutExercise(re.ExerciseID(), re.ExerciseName(), "weight_reps", idx)
+		exName, measType := ResolveExerciseMeta(re.ExerciseID(), re.ExerciseName(), re.MeasurementType())
+		we := NewWorkoutExercise(re.ExerciseID(), exName, measType, idx)
 		targetReps := 10
 		if re.TargetRepsMin() != nil && *re.TargetRepsMin() > 0 {
 			targetReps = *re.TargetRepsMin()
 		}
 		for s := 1; s <= re.TargetSets(); s++ {
-			// Prepopulate with default sets based on routine targets
-			reps, _ := measure.NewReps(targetReps)
-			we.AddSet(measure.SetTypeNormal, measure.ZeroWeight(), reps, nil, nil)
+			if measType == "duration" {
+				zeroReps, _ := measure.NewReps(0)
+				dur := measure.NewDurationSeconds(targetReps)
+				we.AddSet(measure.SetTypeNormal, measure.ZeroWeight(), zeroReps, nil, &dur)
+			} else {
+				reps, _ := measure.NewReps(targetReps)
+				we.AddSet(measure.SetTypeNormal, measure.ZeroWeight(), reps, nil, nil)
+			}
 		}
 		w.exercises = append(w.exercises, we)
 	}
@@ -95,17 +102,17 @@ func Reconstitute(
 	}
 }
 
-func (w *Workout) ID() uuid.UUID { return w.id }
-func (w *Workout) UserID() uuid.UUID { return w.userID }
-func (w *Workout) Name() string { return w.name }
-func (w *Workout) RoutineID() *uuid.UUID { return w.routineID }
-func (w *Workout) Status() WorkoutStatus { return w.status }
-func (w *Workout) StartedAt() time.Time { return w.startedAt }
-func (w *Workout) FinishedAt() *time.Time { return w.finishedAt }
-func (w *Workout) Exercises() []*WorkoutExercise { return w.exercises }
-func (w *Workout) Summary() *calc.WorkoutSummary { return w.summary }
-func (w *Workout) Events() []WorkoutFinishedEvent { return w.events }
-func (w *Workout) ClearEvents() { w.events = nil }
+func (w *Workout) ID() uuid.UUID                   { return w.id }
+func (w *Workout) UserID() uuid.UUID               { return w.userID }
+func (w *Workout) Name() string                    { return w.name }
+func (w *Workout) RoutineID() *uuid.UUID           { return w.routineID }
+func (w *Workout) Status() WorkoutStatus           { return w.status }
+func (w *Workout) StartedAt() time.Time            { return w.startedAt }
+func (w *Workout) FinishedAt() *time.Time          { return w.finishedAt }
+func (w *Workout) Exercises() []*WorkoutExercise   { return w.exercises }
+func (w *Workout) Summary() *calc.WorkoutSummary   { return w.summary }
+func (w *Workout) Events() []WorkoutFinishedEvent  { return w.events }
+func (w *Workout) ClearEvents()                    { w.events = nil }
 
 func (w *Workout) AddExercise(exerciseID uuid.UUID, exerciseName, measurementType string) (*WorkoutExercise, error) {
 	if w.status != WorkoutStatusInProgress {
@@ -116,26 +123,49 @@ func (w *Workout) AddExercise(exerciseID uuid.UUID, exerciseName, measurementTyp
 	return we, nil
 }
 
-func (w *Workout) LogSet(exerciseID uuid.UUID, setType measure.SetType, weight measure.Weight, reps measure.Reps, rpe *measure.RPE, duration *measure.Duration) (*WorkoutSet, error) {
+func (w *Workout) LogSet(exerciseID uuid.UUID, setType measure.SetType, weight measure.Weight, reps measure.Reps, rpe *measure.RPE, duration *measure.Duration, completed ...bool) (*WorkoutSet, error) {
 	if w.status != WorkoutStatusInProgress {
 		return nil, ErrWorkoutNotInProgress
 	}
 	for _, ex := range w.exercises {
 		if ex.ExerciseID() == exerciseID {
-			return ex.AddSet(setType, weight, reps, rpe, duration), nil
+			return ex.AddSet(setType, weight, reps, rpe, duration, completed...), nil
 		}
 	}
 	return nil, ErrExerciseNotInWorkout
 }
 
 func (w *Workout) UpdateSet(setID uuid.UUID, weight measure.Weight, reps measure.Reps, rpe *measure.RPE, setType measure.SetType, completed bool) error {
+	_, err := w.UpdateSetDetails(setID, weight, reps, rpe, nil, setType, completed)
+	return err
+}
+
+func (w *Workout) UpdateSetDetails(setID uuid.UUID, weight measure.Weight, reps measure.Reps, rpe *measure.RPE, duration *measure.Duration, setType measure.SetType, completed bool) (*WorkoutSet, error) {
 	if w.status != WorkoutStatusInProgress {
-		return ErrWorkoutNotInProgress
+		return nil, ErrWorkoutNotInProgress
 	}
 	for _, ex := range w.exercises {
 		for _, s := range ex.sets {
 			if s.ID() == setID {
-				s.Update(weight, reps, rpe, setType, completed)
+				s.UpdateForMeasurement(ex.MeasurementType(), weight, reps, rpe, duration, setType, completed)
+				return s, nil
+			}
+		}
+	}
+	return nil, ErrSetNotFound
+}
+
+func (w *Workout) DeleteSet(setID uuid.UUID) error {
+	if w.status != WorkoutStatusInProgress {
+		return ErrWorkoutNotInProgress
+	}
+	for _, ex := range w.exercises {
+		for idx, s := range ex.sets {
+			if s.ID() == setID {
+				ex.sets = append(ex.sets[:idx], ex.sets[idx+1:]...)
+				for i, rem := range ex.sets {
+					rem.setNumber = i + 1
+				}
 				return nil
 			}
 		}
@@ -171,17 +201,19 @@ func (w *Workout) FinishWithDuration(now time.Time, customDurationSecs *int) (*c
 	var finishedExercises []FinishedExercise
 
 	for _, ex := range w.exercises {
+		measType := ex.MeasurementType()
 		var setDTOs []FinishedExerciseSet
 		for _, s := range ex.sets {
 			calcInputs = append(calcInputs, calc.SetCalculationInput{
-				Weight:    s.Weight(),
-				Reps:      s.Reps(),
-				SetType:   s.SetType(),
-				Completed: s.Completed(),
+				Weight:          s.Weight(),
+				Reps:            s.Reps(),
+				SetType:         s.SetType(),
+				Completed:       s.Completed(),
+				MeasurementType: measType,
 			})
 
 			var e1rmFloat *float64
-			if s.CalculatedE1RM() != nil {
+			if calc.IsStrengthMeasurement(measType) && s.CalculatedE1RM() != nil {
 				v := s.CalculatedE1RM().Kg()
 				e1rmFloat = &v
 			}
@@ -190,20 +222,27 @@ func (w *Workout) FinishWithDuration(now time.Time, customDurationSecs *int) (*c
 				v := s.RPE().Value()
 				rpeFloat = &v
 			}
+			var durSecs *int
+			if s.Duration() != nil {
+				v := s.Duration().Seconds()
+				durSecs = &v
+			}
 
 			setDTOs = append(setDTOs, FinishedExerciseSet{
 				SetType:          s.SetType().String(),
 				WeightKg:         s.Weight().Kg(),
 				Reps:             s.Reps().Value(),
 				RPE:              rpeFloat,
+				DurationSeconds:  durSecs,
 				Completed:        s.Completed(),
 				CalculatedE1RMKg: e1rmFloat,
 			})
 		}
 		finishedExercises = append(finishedExercises, FinishedExercise{
-			ExerciseID:   ex.ExerciseID(),
-			ExerciseName: ex.ExerciseName(),
-			Sets:         setDTOs,
+			ExerciseID:      ex.ExerciseID(),
+			ExerciseName:    ex.ExerciseName(),
+			MeasurementType: measType,
+			Sets:            setDTOs,
 		})
 	}
 

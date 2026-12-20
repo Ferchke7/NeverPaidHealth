@@ -4,15 +4,16 @@ interface FormattedChatMessageProps {
   content: string;
 }
 
-export const FormattedChatMessage: React.FC<FormattedChatMessageProps> = ({ content }) => {
+export const FormattedChatMessage: React.FC<FormattedChatMessageProps> = ({
+  content,
+}) => {
   const parseInlineFormatting = (text: string): React.ReactNode[] => {
-    // Matches **bold**, `code`, or regular text
     const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
     return parts.map((part, idx) => {
       if (part.startsWith('**') && part.endsWith('**')) {
         const inner = part.slice(2, -2);
         return (
-          <strong key={idx} className="text-[#1E1B4B] font-bold">
+          <strong key={idx} className="text-[var(--text-primary)] font-bold">
             {inner}
           </strong>
         );
@@ -22,7 +23,7 @@ export const FormattedChatMessage: React.FC<FormattedChatMessageProps> = ({ cont
         return (
           <span
             key={idx}
-            className="px-1.5 py-0.5 mx-0.5 rounded-[6px] bg-[#F0EFFE] text-[#6D28D9] font-mono text-[11px] sm:text-xs border border-[#DDD6FE] font-semibold break-all inline-block"
+            className="px-1.5 py-0.5 mx-0.5 rounded-[6px] bg-[var(--bg-well)] text-[var(--accent-primary)] font-mono text-[11px] sm:text-xs border border-[var(--border-subtle)] font-semibold break-all inline-block"
           >
             {inner}
           </span>
@@ -65,14 +66,13 @@ export const FormattedChatMessage: React.FC<FormattedChatMessageProps> = ({ cont
       return;
     }
 
-    // Markdown Headers (###, ##, #)
     if (line.startsWith('### ') || line.startsWith('## ') || line.startsWith('# ')) {
       flushList(index);
       const headerText = line.replace(/^#+\s*/, '');
       renderedElements.push(
         <h4
           key={`header-${index}`}
-          className="font-bold text-xs sm:text-sm mt-2.5 mb-1 flex items-center gap-1.5 text-[#6D28D9] first:mt-0 tracking-tight"
+          className="font-bold text-xs sm:text-sm mt-2.5 mb-1 flex items-center gap-1.5 text-[var(--accent-primary)] first:mt-0 tracking-tight"
         >
           {parseInlineFormatting(headerText)}
         </h4>
@@ -80,14 +80,13 @@ export const FormattedChatMessage: React.FC<FormattedChatMessageProps> = ({ cont
       return;
     }
 
-    // Blockquote (> Note)
     if (line.startsWith('> ')) {
       flushList(index);
       const quoteText = line.slice(2);
       renderedElements.push(
         <div
           key={`quote-${index}`}
-          className="border-l-2 border-[#6D28D9] bg-[#F5F3FF] px-2.5 py-1.5 rounded-r-[8px] my-1.5 text-[#4C1D95] text-xs sm:text-sm leading-snug"
+          className="border-l-2 border-[var(--accent-primary)] bg-[var(--bg-well)] px-2.5 py-1.5 rounded-r-[8px] my-1.5 text-[var(--text-secondary)] text-xs sm:text-sm leading-snug"
         >
           {parseInlineFormatting(quoteText)}
         </div>
@@ -95,7 +94,6 @@ export const FormattedChatMessage: React.FC<FormattedChatMessageProps> = ({ cont
       return;
     }
 
-    // Numbered List (1. , 2. )
     const numberedMatch = line.match(/^(\d+)\.\s+(.+)$/);
     if (numberedMatch) {
       if (!isOrderedList && currentListItems.length > 0) {
@@ -105,17 +103,21 @@ export const FormattedChatMessage: React.FC<FormattedChatMessageProps> = ({ cont
       const num = numberedMatch[1];
       const text = numberedMatch[2];
       currentListItems.push(
-        <li key={`num-item-${index}`} className="flex items-start gap-2 text-[#1E1B4B]">
-          <span className="w-4 h-4 rounded-[4px] bg-[#F0EFFE] text-[#6D28D9] text-[10px] font-mono tabular-nums font-bold flex items-center justify-center shrink-0 mt-0.5 border border-[#DDD6FE]">
+        <li
+          key={`num-item-${index}`}
+          className="flex items-start gap-2 text-[var(--text-primary)]"
+        >
+          <span className="w-4 h-4 rounded-[4px] bg-[var(--accent-muted)] text-[var(--accent-primary)] text-[10px] tabular-nums font-bold flex items-center justify-center shrink-0 mt-0.5">
             {num}
           </span>
-          <div className="flex-1 leading-snug break-words">{parseInlineFormatting(text)}</div>
+          <div className="flex-1 leading-snug break-words">
+            {parseInlineFormatting(text)}
+          </div>
         </li>
       );
       return;
     }
 
-    // Bullet List (- , * , • )
     if (line.startsWith('- ') || line.startsWith('* ') || line.startsWith('• ')) {
       if (isOrderedList && currentListItems.length > 0) {
         flushList(index);
@@ -123,18 +125,25 @@ export const FormattedChatMessage: React.FC<FormattedChatMessageProps> = ({ cont
       isOrderedList = false;
       const text = line.replace(/^[-*•]\s+/, '');
       currentListItems.push(
-        <li key={`bullet-item-${index}`} className="flex items-start gap-2 text-[var(--text-primary)]">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#8B5CF6] shrink-0 mt-1.5" />
-          <div className="flex-1 leading-snug break-words">{parseInlineFormatting(text)}</div>
+        <li
+          key={`bullet-item-${index}`}
+          className="flex items-start gap-2 text-[var(--text-primary)]"
+        >
+          <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-primary)] shrink-0 mt-1.5" />
+          <div className="flex-1 leading-snug break-words">
+            {parseInlineFormatting(text)}
+          </div>
         </li>
       );
       return;
     }
 
-    // Regular Paragraph Line
     flushList(index);
     renderedElements.push(
-      <p key={`p-${index}`} className="leading-snug text-[var(--text-primary)] my-0.5 break-words">
+      <p
+        key={`p-${index}`}
+        className="leading-snug text-[var(--text-primary)] my-0.5 break-words"
+      >
         {parseInlineFormatting(line)}
       </p>
     );
@@ -142,6 +151,9 @@ export const FormattedChatMessage: React.FC<FormattedChatMessageProps> = ({ cont
 
   flushList(lines.length);
 
-  return <div className="space-y-0.5 select-text text-xs sm:text-sm break-words leading-snug">{renderedElements}</div>;
+  return (
+    <div className="space-y-0.5 select-text text-xs sm:text-sm break-words leading-snug">
+      {renderedElements}
+    </div>
+  );
 };
-

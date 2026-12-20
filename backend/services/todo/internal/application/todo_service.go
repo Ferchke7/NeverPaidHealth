@@ -135,18 +135,29 @@ func (s *TodoService) CreateTodo(ctx context.Context, userID uuid.UUID, in Creat
 }
 
 type UpdateTodoInput struct {
-	Title                 string        `json:"title"`
-	Description           string        `json:"description,omitempty"`
-	Category              string        `json:"category"`
-	Priority              todo.Priority `json:"priority"`
-	EventType             string        `json:"event_type,omitempty"`
-	StartDate             string        `json:"start_date"`
-	EndDate               string        `json:"end_date"`
-	StartTime             *string       `json:"start_time,omitempty"`
-	EndTime               *string       `json:"end_time,omitempty"`
-	TargetDurationMinutes int           `json:"target_duration_minutes"`
-	Status                todo.Status   `json:"status"`
-	MeetingURL            *string       `json:"meeting_url,omitempty"`
+	Title                 *string        `json:"title,omitempty"`
+	Description           *string        `json:"description,omitempty"`
+	Category              *string        `json:"category,omitempty"`
+	Priority              *todo.Priority `json:"priority,omitempty"`
+	EventType             *string        `json:"event_type,omitempty"`
+	StartDate             *string        `json:"start_date,omitempty"`
+	EndDate               *string        `json:"end_date,omitempty"`
+	StartTime             *string        `json:"start_time,omitempty"`
+	EndTime               *string        `json:"end_time,omitempty"`
+	TargetDurationMinutes *int           `json:"target_duration_minutes,omitempty"`
+	Status                *todo.Status   `json:"status,omitempty"`
+	MeetingURL            *string        `json:"meeting_url,omitempty"`
+}
+
+func normalizeOptionalStringPtr(in *string) *string {
+	if in == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*in)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
 }
 
 func (s *TodoService) UpdateTodo(ctx context.Context, userID, todoID uuid.UUID, in UpdateTodoInput) (*todo.Todo, error) {
@@ -158,34 +169,55 @@ func (s *TodoService) UpdateTodo(ctx context.Context, userID, todoID uuid.UUID, 
 		return nil, errors.New("todo not found")
 	}
 
-	if strings.TrimSpace(in.Title) != "" {
-		existing.Title = strings.TrimSpace(in.Title)
+	if in.Title != nil && strings.TrimSpace(*in.Title) != "" {
+		existing.Title = strings.TrimSpace(*in.Title)
 	}
-	existing.Description = strings.TrimSpace(in.Description)
-	if in.Category != "" {
-		existing.Category = strings.ToLower(strings.TrimSpace(in.Category))
+	if in.Description != nil {
+		existing.Description = strings.TrimSpace(*in.Description)
 	}
-	if in.Priority != "" {
-		existing.Priority = in.Priority
+	if in.Category != nil && strings.TrimSpace(*in.Category) != "" {
+		existing.Category = strings.ToLower(strings.TrimSpace(*in.Category))
 	}
-	if in.EventType != "" {
-		existing.EventType = in.EventType
+	if in.Priority != nil && *in.Priority != "" {
+		existing.Priority = *in.Priority
 	}
-	if in.StartDate != "" {
-		existing.StartDate = in.StartDate
+	if in.EventType != nil && strings.TrimSpace(*in.EventType) != "" {
+		existing.EventType = strings.ToLower(strings.TrimSpace(*in.EventType))
 	}
-	if in.EndDate != "" {
-		existing.EndDate = in.EndDate
+	if in.StartDate != nil && strings.TrimSpace(*in.StartDate) != "" {
+		existing.StartDate = strings.TrimSpace(*in.StartDate)
+	}
+	if in.EndDate != nil && strings.TrimSpace(*in.EndDate) != "" {
+		existing.EndDate = strings.TrimSpace(*in.EndDate)
 	}
 	if existing.EndDate < existing.StartDate {
 		existing.EndDate = existing.StartDate
 	}
-	existing.StartTime = in.StartTime
-	existing.EndTime = in.EndTime
-	if in.TargetDurationMinutes > 0 {
-		existing.TargetDurationMinutes = in.TargetDurationMinutes
+	if in.StartTime != nil {
+		existing.StartTime = normalizeOptionalStringPtr(in.StartTime)
 	}
-	existing.MeetingURL = in.MeetingURL
+	if in.EndTime != nil {
+		existing.EndTime = normalizeOptionalStringPtr(in.EndTime)
+	}
+	if in.TargetDurationMinutes != nil && *in.TargetDurationMinutes > 0 {
+		existing.TargetDurationMinutes = *in.TargetDurationMinutes
+	}
+	if in.Status != nil && *in.Status != "" {
+		existing.Status = *in.Status
+	}
+	if in.MeetingURL != nil {
+		existing.MeetingURL = normalizeOptionalStringPtr(in.MeetingURL)
+	}
+
+	existing.IsMultiDay = existing.EndDate > existing.StartDate
+	existing.TotalDays = 1
+	if existing.IsMultiDay {
+		if t1, e1 := time.Parse("2006-01-02", existing.StartDate); e1 == nil {
+			if t2, e2 := time.Parse("2006-01-02", existing.EndDate); e2 == nil {
+				existing.TotalDays = int(t2.Sub(t1).Hours()/24) + 1
+			}
+		}
+	}
 
 	if err := s.repo.Update(ctx, existing); err != nil {
 		return nil, err
@@ -229,12 +261,7 @@ func (s *TodoService) ToggleTodo(ctx context.Context, userID, todoID uuid.UUID, 
 		now := time.Now()
 		completedAt = &now
 
-		duration := existing.TargetDurationMinutes
-		if duration <= 0 {
-			duration = 25
-		}
-		startedAt := now.Add(-time.Duration(duration) * time.Minute)
-
+		// Checkbox completion records a 0-focus-minute event marker so focus minutes are NEVER double-counted!
 		compLog := &todo.ActivityLog{
 			ID:              uuid.New(),
 			UserID:          userID,
@@ -242,11 +269,11 @@ func (s *TodoService) ToggleTodo(ctx context.Context, userID, todoID uuid.UUID, 
 			TaskTitle:       existing.Title,
 			Category:        existing.Category,
 			LogDate:         dateStr,
-			StartedAt:       startedAt,
+			StartedAt:       now,
 			EndedAt:         now,
-			DurationMinutes: duration,
+			DurationMinutes: 0,
 			SessionType:     "task_completed",
-			Notes:           "Выполнено в списке задач",
+			Notes:           "completed",
 			CreatedAt:       now,
 		}
 		_ = s.repo.CreateActivityLog(ctx, compLog)
@@ -327,11 +354,9 @@ func (s *TodoService) GetDailySchedule(ctx context.Context, userID uuid.UUID, da
 		logs = make([]todo.ActivityLog, 0)
 	}
 
-	// Month view: attach day-by-day progress records
+	// Month view: attach day-by-day progress records using exact calendar month end
 	var dayProgress []todo.DayProgress
-	if len(dateStr) == 7 {
-		firstDay := dateStr + "-01"
-		lastDay := dateStr + "-31"
+	if firstDay, lastDay, isMonth := todo.MonthDateBounds(dateStr); isMonth {
 		dayProgress, _ = s.repo.GetDayProgressRange(ctx, userID, firstDay, lastDay)
 		if dayProgress == nil {
 			dayProgress = make([]todo.DayProgress, 0)
@@ -426,7 +451,7 @@ func (s *TodoService) LogFocusSession(ctx context.Context, userID uuid.UUID, in 
 
 	taskTitle := strings.TrimSpace(in.TaskTitle)
 	category := strings.ToLower(strings.TrimSpace(in.Category))
-	sessionType := in.SessionType
+	sessionType := strings.TrimSpace(in.SessionType)
 	if sessionType == "" {
 		sessionType = "pomodoro"
 	}
@@ -452,9 +477,11 @@ func (s *TodoService) LogFocusSession(ctx context.Context, userID uuid.UUID, in 
 				category = item.Category
 			}
 
-			// Atomically add day & lifetime spent minutes
-			if err := s.repo.AddDaySpent(ctx, userID, item.ID, sessionDate, in.DurationMinutes); err != nil {
-				return nil, fmt.Errorf("failed to record day spent minutes: %w", err)
+			// Only accumulate spent_minutes for genuine focus sessions (never for task_completed)
+			if sessionType != "task_completed" {
+				if err := s.repo.AddDaySpent(ctx, userID, item.ID, sessionDate, in.DurationMinutes); err != nil {
+					return nil, fmt.Errorf("failed to record day spent minutes: %w", err)
+				}
 			}
 
 			if in.MarkCompleted {

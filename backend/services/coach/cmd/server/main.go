@@ -98,7 +98,7 @@ func main() {
 		Addr:         fmt.Sprintf(":%s", port),
 		Handler:      httpHandler.Routes(),
 		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 30 * time.Second,
+		WriteTimeout: 45 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
 

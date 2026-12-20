@@ -42,7 +42,11 @@ func (r *FakeTrainingRepo) GetExercise(_ context.Context, id uuid.UUID) (*applic
 
 	ref, ok := r.catalogRefs[id]
 	if !ok {
-		return &application.ExerciseCatalogRef{ID: id, Name: "Exercise " + id.String(), MeasurementType: "weight_reps"}, nil
+		name, mt := workout.ResolveExerciseMeta(id, "", "")
+		if name == "Exercise" {
+			name = "Exercise " + id.String()
+		}
+		return &application.ExerciseCatalogRef{ID: id, Name: name, MeasurementType: mt}, nil
 	}
 	return ref, nil
 }

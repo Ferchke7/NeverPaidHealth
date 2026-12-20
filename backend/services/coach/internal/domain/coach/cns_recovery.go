@@ -111,6 +111,9 @@ func ComputeCNSAndMuscleRecovery(
 		var sessionAxialImpulse float64
 
 		for _, ex := range w.Exercises {
+			if IsCardioOrDurationExercise(ex.ExerciseID, ex.ExerciseName, ex.MeasurementType) {
+				continue
+			}
 			group := detectMuscleGroup(ex.ExerciseName)
 			mt, ok := muscles[group]
 			if !ok {
@@ -123,7 +126,7 @@ func ComputeCNSAndMuscleRecovery(
 
 			completedSetsInEx := 0
 			for _, s := range ex.Sets {
-				if !s.Completed {
+				if !s.Completed || IsWarmupSet(s.SetType) {
 					continue
 				}
 				completedSetsInEx++

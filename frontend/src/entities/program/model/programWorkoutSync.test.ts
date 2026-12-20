@@ -5,6 +5,7 @@ import {
   resetSyncStateForTests,
   saveProgramOverride,
   applyProgramOverride,
+  mapWorkoutExercisesToProgramDay,
 } from './programWorkoutSync.ts';
 import { useActiveWorkoutStore } from '../../workout/model/activeWorkoutStore.ts';
 import { apiClient } from '../../../shared/api/client.ts';
@@ -147,5 +148,121 @@ describe('programWorkoutSync', () => {
 
     const resolved = applyProgramOverride(freshServerProgram);
     expect(resolved?.days[0].name).toBe('Fresh Web Day');
+  });
+
+  it('preserves prescribed 8–12 rep ranges on workout completion instead of collapsing into 8–8', () => {
+    const workout: any = {
+      id: 'w-rep-range',
+      name: 'Upper A',
+      startedAt: new Date().toISOString(),
+      exercises: [
+        {
+          instanceId: 'inst-bench',
+          exerciseId: '11111111-1111-4111-8111-111111111111',
+          exerciseName: 'Barbell Bench Press',
+          measurementType: 'weight_reps',
+          sets: [
+            { id: 's-1', setNumber: 1, setType: 'warmup', weightKg: 40, reps: 10, completed: true },
+            { id: 's-2', setNumber: 2, setType: 'normal', weightKg: 80, reps: 8, completed: true },
+            { id: 's-3', setNumber: 3, setType: 'normal', weightKg: 80, reps: 8, completed: true },
+            { id: 's-4', setNumber: 4, setType: 'normal', weightKg: 80, reps: 8, completed: true },
+          ],
+        },
+      ],
+    };
+
+    const existingDayExercises = [
+      {
+        exercise_id: '11111111-1111-4111-8111-111111111111',
+        exercise_name: 'Barbell Bench Press',
+        order_index: 0,
+        target_sets: 3,
+        target_reps_min: 8,
+        target_reps_max: 12,
+      },
+    ];
+
+    const mapped = mapWorkoutExercisesToProgramDay(workout, existingDayExercises);
+    expect(mapped).toHaveLength(1);
+    expect(mapped[0].target_sets).toBe(3);
+    expect(mapped[0].target_reps_min).toBe(8);
+    expect(mapped[0].target_reps_max).toBe(12);
+  });
+
+  it('always enforces is_public: false when auto-syncing a personal fork of a public program', async () => {
+    const officialProgId = 'c2222222-2222-4222-8222-222222222222';
+    const personalForkId = 'd3333333-3333-4333-8333-333333333333';
+
+    queryClient.setQueryData(['programs', 'active'], {
+      user_program: {
+        id: 'up-1',
+        program_id: officialProgId,
+        current_day_index: 0,
+        is_active: true,
+      },
+      program: {
+        id: officialProgId,
+        name: 'Official Upper Lower',
+        split_type: 'upper_lower',
+        days_per_week: 4,
+        level: 'intermediate',
+        is_public: true,
+        likes_count: 42,
+        installs_count: 100,
+        days: [
+          {
+            day_number: 1,
+            name: 'Upper A',
+            exercises: [
+              {
+                exercise_id: '11111111-1111-4111-8111-111111111111',
+                exercise_name: 'Barbell Bench Press',
+                order_index: 0,
+                target_sets: 3,
+                target_reps_min: 8,
+                target_reps_max: 12,
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    const putPayloads: any[] = [];
+    vi.mocked(apiClient).mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      putPayloads.push(body);
+      return {
+        ...body,
+        id: personalForkId,
+        is_public: false,
+      };
+    });
+
+    await syncProgramAndRoutineFromWorkout(
+      {
+        id: 'w-fork-test',
+        name: 'Official Upper Lower — Upper A',
+        programId: officialProgId,
+        programDayNumber: 1,
+        startedAt: new Date().toISOString(),
+        exercises: [
+          {
+            instanceId: 'inst-1',
+            exerciseId: '11111111-1111-4111-8111-111111111111',
+            exerciseName: 'Barbell Bench Press',
+            measurementType: 'weight_reps',
+            sets: [{ id: 's-1', setNumber: 1, setType: 'normal', weightKg: 85, reps: 8, completed: true }],
+          },
+        ],
+      },
+      queryClient
+    );
+
+    expect(putPayloads).toHaveLength(1);
+    expect(putPayloads[0].is_public).toBe(false);
+    expect(putPayloads[0].source_program_id).toBe(officialProgId);
+    expect(putPayloads[0].days[0].exercises[0].target_reps_min).toBe(8);
+    expect(putPayloads[0].days[0].exercises[0].target_reps_max).toBe(12);
   });
 });

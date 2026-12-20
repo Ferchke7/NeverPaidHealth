@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -42,12 +41,29 @@ func (r *TodoRepository) AutoMigrate(ctx context.Context) error {
 		  WHERE log_date IS NULL;`,
 		`CREATE INDEX IF NOT EXISTS idx_activity_logs_user_logdate ON todo_activity_logs(user_id, log_date);`,
 		`INSERT INTO todo_daily_progress (todo_id, user_id, day, spent_minutes)
-		 SELECT todo_id, user_id, log_date, SUM(duration_minutes)
+		 SELECT todo_id, user_id, log_date, COALESCE(SUM(duration_minutes), 0)
 		   FROM todo_activity_logs
-		  WHERE todo_id IS NOT NULL AND log_date IS NOT NULL
+		  WHERE todo_id IS NOT NULL AND log_date IS NOT NULL AND session_type <> 'task_completed'
 		  GROUP BY todo_id, user_id, log_date
 		 ON CONFLICT (todo_id, day) DO UPDATE
 		   SET spent_minutes = EXCLUDED.spent_minutes;`,
+		`UPDATE todo_daily_progress dp
+		    SET spent_minutes = COALESCE((
+		        SELECT SUM(l.duration_minutes)
+		          FROM todo_activity_logs l
+		         WHERE l.todo_id = dp.todo_id
+		           AND l.user_id = dp.user_id
+		           AND l.log_date = dp.day
+		           AND l.session_type <> 'task_completed'
+		    ), 0);`,
+		`UPDATE todos t
+		    SET total_spent_minutes = COALESCE((
+		        SELECT SUM(l.duration_minutes)
+		          FROM todo_activity_logs l
+		         WHERE l.todo_id = t.id
+		           AND l.user_id = t.user_id
+		           AND l.session_type <> 'task_completed'
+		    ), 0);`,
 		`INSERT INTO todo_daily_progress (todo_id, user_id, day, status, completed_at)
 		 SELECT id, user_id,
 		        LEAST(GREATEST(COALESCE((completed_at AT TIME ZONE 'Asia/Tashkent')::date, start_date), start_date), end_date),
@@ -76,9 +92,7 @@ func (r *TodoRepository) GetByDate(ctx context.Context, userID uuid.UUID, dateSt
 	var err error
 
 	// If dateStr is in YYYY-MM format (length 7), query all tasks overlapping that month
-	if len(dateStr) == 7 && strings.Contains(dateStr, "-") {
-		firstDay := dateStr + "-01"
-		lastDay := dateStr + "-31"
+	if firstDay, lastDay, isMonth := todo.MonthDateBounds(dateStr); isMonth {
 		query = `
 			SELECT t.id, t.user_id, t.title, t.description, t.category, t.priority, t.event_type,
 			       t.start_date::text, t.end_date::text, t.start_time, t.end_time,
@@ -277,7 +291,6 @@ func (r *TodoRepository) SetDayStatus(ctx context.Context, userID, todoID uuid.U
 		return fmt.Errorf("failed to set day status: %w", err)
 	}
 
-	// Keep parent todo status in sync if single day
 	_ = r.syncParentSingleDayStatus(ctx, userID, todoID)
 	return nil
 }
@@ -326,9 +339,8 @@ func (r *TodoRepository) AddDaySpent(ctx context.Context, userID, todoID uuid.UU
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Upsert daily progress
 	q1 := `
 		INSERT INTO todo_daily_progress (todo_id, user_id, day, spent_minutes, updated_at)
 		VALUES ($1, $2, $3::date, GREATEST(0, $4), NOW())
@@ -340,7 +352,6 @@ func (r *TodoRepository) AddDaySpent(ctx context.Context, userID, todoID uuid.UU
 		return fmt.Errorf("failed to update daily spent minutes: %w", err)
 	}
 
-	// Update overall total on todos
 	q2 := `
 		UPDATE todos
 		SET total_spent_minutes = GREATEST(0, total_spent_minutes + $1),
@@ -416,9 +427,7 @@ func (r *TodoRepository) GetActivityLogs(ctx context.Context, userID uuid.UUID, 
 	var rows pgx.Rows
 	var err error
 
-	if len(dateStr) == 7 {
-		firstDay := dateStr + "-01"
-		lastDay := dateStr + "-31"
+	if firstDay, lastDay, isMonth := todo.MonthDateBounds(dateStr); isMonth {
 		query = `
 			SELECT id, user_id, todo_id, task_title, category, log_date::text,
 			       started_at, ended_at, duration_minutes, session_type, notes, created_at
@@ -428,7 +437,7 @@ func (r *TodoRepository) GetActivityLogs(ctx context.Context, userID uuid.UUID, 
 			ORDER BY started_at DESC
 		`
 		rows, err = r.pool.Query(ctx, query, userID, firstDay, lastDay)
-	} else if dateStr != "" {
+	} else if dateStr != "" && len(dateStr) == 10 {
 		query = `
 			SELECT id, user_id, todo_id, task_title, category, log_date::text,
 			       started_at, ended_at, duration_minutes, session_type, notes, created_at
@@ -482,13 +491,14 @@ func (r *TodoRepository) GetActivityLogs(ctx context.Context, userID uuid.UUID, 
 }
 
 func (r *TodoRepository) DeleteActivityLog(ctx context.Context, userID, logID uuid.UUID) error {
-	// First fetch the log to know if we need to decrement day/lifetime minutes
 	var todoID *uuid.UUID
-	var logDate time.Time
+	var logDate *time.Time
+	var startedAt time.Time
 	var durMinutes int
+	var sessionType string
 
-	selQuery := `SELECT todo_id, log_date, duration_minutes FROM todo_activity_logs WHERE user_id = $1 AND id = $2`
-	err := r.pool.QueryRow(ctx, selQuery, userID, logID).Scan(&todoID, &logDate, &durMinutes)
+	selQuery := `SELECT todo_id, log_date, started_at, duration_minutes, COALESCE(session_type, 'standard') FROM todo_activity_logs WHERE user_id = $1 AND id = $2`
+	err := r.pool.QueryRow(ctx, selQuery, userID, logID).Scan(&todoID, &logDate, &startedAt, &durMinutes, &sessionType)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -501,9 +511,12 @@ func (r *TodoRepository) DeleteActivityLog(ctx context.Context, userID, logID uu
 		return fmt.Errorf("failed to delete activity log: %w", err)
 	}
 
-	// Decrement recorded minutes if attached to a todo
-	if todoID != nil && durMinutes > 0 {
-		dayStr := logDate.Format("2006-01-02")
+	// Only decrement recorded focus minutes when deleting a real focus session (never for task_completed logs!)
+	if sessionType != "task_completed" && todoID != nil && durMinutes > 0 {
+		dayStr := startedAt.UTC().Format("2006-01-02")
+		if logDate != nil && !logDate.IsZero() {
+			dayStr = logDate.Format("2006-01-02")
+		}
 		_ = r.AddDaySpent(ctx, userID, *todoID, dayStr, -durMinutes)
 	}
 
@@ -524,9 +537,11 @@ func (r *TodoRepository) DeleteTaskCompletedLog(ctx context.Context, userID, tod
 
 func (r *TodoRepository) GetStats(ctx context.Context, userID uuid.UUID, days int) (*todo.ProductivityStats, error) {
 	query := `
-		SELECT category, SUM(duration_minutes) as total_mins, COUNT(id) as tasks_count
+		SELECT category, COALESCE(SUM(duration_minutes), 0) as total_mins, COUNT(id) as tasks_count
 		FROM todo_activity_logs
-		WHERE user_id = $1 AND log_date >= (CURRENT_DATE - ($2 || ' days')::interval)::date
+		WHERE user_id = $1
+		  AND session_type <> 'task_completed'
+		  AND COALESCE(log_date, (started_at AT TIME ZONE 'UTC')::date) >= (CURRENT_DATE - ($2 || ' days')::interval)::date
 		GROUP BY category
 		ORDER BY total_mins DESC
 	`

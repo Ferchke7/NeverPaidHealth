@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/neverpaidhealth/backend/pkg/httpx"
 	"github.com/neverpaidhealth/backend/services/training/internal/application/command"
@@ -20,6 +21,19 @@ func parseOptionalUUID(raw *string) *uuid.UUID {
 		return nil
 	}
 	return &parsed
+}
+
+func (h *Handler) resolveWorkoutPathID(w http.ResponseWriter, r *http.Request, userID uuid.UUID) (uuid.UUID, bool) {
+	raw := chi.URLParam(r, "id")
+	if strings.EqualFold(raw, "active") {
+		active, err := h.queries.GetActiveWorkout(r.Context(), userID)
+		if err != nil || active == nil {
+			httpx.WriteProblem(w, http.StatusNotFound, "Not Found", "No active workout found", "ERR_NOT_FOUND")
+			return uuid.Nil, false
+		}
+		return active.ID(), true
+	}
+	return httpx.PathUUID(w, r, "id")
 }
 
 func toFinishExerciseInputs(items []finishExerciseReq) ([]command.FinishExerciseInput, error) {
@@ -95,7 +109,7 @@ func (h *Handler) handleStartWorkout(w http.ResponseWriter, r *http.Request, use
 }
 
 func (h *Handler) handleUpdateActiveWorkout(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
-	id, ok := httpx.PathUUID(w, r, "id")
+	id, ok := h.resolveWorkoutPathID(w, r, userID)
 	if !ok {
 		return
 	}
@@ -149,7 +163,7 @@ func (h *Handler) handleGetActiveWorkout(w http.ResponseWriter, r *http.Request,
 }
 
 func (h *Handler) handleGetWorkoutByID(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
-	id, ok := httpx.PathUUID(w, r, "id")
+	id, ok := h.resolveWorkoutPathID(w, r, userID)
 	if !ok {
 		return
 	}
@@ -187,14 +201,18 @@ func (h *Handler) handleListWorkouts(w http.ResponseWriter, r *http.Request, use
 }
 
 func (h *Handler) handleFinishWorkout(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
-	id, ok := httpx.PathUUID(w, r, "id")
+	id, ok := h.resolveWorkoutPathID(w, r, userID)
 	if !ok {
 		return
 	}
 
-	req, ok := httpx.DecodeJSON[finishWorkoutReq](w, r)
-	if !ok {
-		return
+	var req finishWorkoutReq
+	if r.ContentLength != 0 {
+		decoded, decodedOK := httpx.DecodeJSON[finishWorkoutReq](w, r)
+		if !decodedOK {
+			return
+		}
+		req = decoded
 	}
 
 	cmdExercises, err := toFinishExerciseInputs(req.Exercises)
@@ -222,7 +240,7 @@ func (h *Handler) handleFinishWorkout(w http.ResponseWriter, r *http.Request, us
 }
 
 func (h *Handler) handleAddExercise(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
-	workoutID, ok := httpx.PathUUID(w, r, "id")
+	workoutID, ok := h.resolveWorkoutPathID(w, r, userID)
 	if !ok {
 		return
 	}
@@ -238,8 +256,18 @@ func (h *Handler) handleAddExercise(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 
-	we, err := h.addExerciseCmd.Handle(r.Context(), command.AddExerciseInput{WorkoutID: workoutID, ExerciseID: exID})
+	we, err := h.addExerciseCmd.Handle(r.Context(), command.AddExerciseInput{
+		WorkoutID:       workoutID,
+		UserID:          userID,
+		ExerciseID:      exID,
+		ExerciseName:    req.ExerciseName,
+		MeasurementType: req.MeasurementType,
+	})
 	if err != nil {
+		if errors.Is(err, workout.ErrWorkoutNotFound) {
+			httpx.WriteProblem(w, http.StatusNotFound, "Not Found", "Workout not found", "ERR_NOT_FOUND")
+			return
+		}
 		httpx.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), "ERR_ADD_EXERCISE")
 		return
 	}
@@ -248,7 +276,7 @@ func (h *Handler) handleAddExercise(w http.ResponseWriter, r *http.Request, user
 }
 
 func (h *Handler) handleLogSet(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
-	workoutID, ok := httpx.PathUUID(w, r, "id")
+	workoutID, ok := h.resolveWorkoutPathID(w, r, userID)
 	if !ok {
 		return
 	}
@@ -262,16 +290,27 @@ func (h *Handler) handleLogSet(w http.ResponseWriter, r *http.Request, userID uu
 		return
 	}
 
+	completed := false
+	if req.Completed != nil {
+		completed = *req.Completed
+	}
+
 	set, err := h.logSetCmd.Handle(r.Context(), command.LogSetInput{
 		WorkoutID:       workoutID,
+		UserID:          userID,
 		ExerciseID:      exerciseID,
 		SetType:         req.SetType,
 		WeightKg:        req.WeightKg,
 		Reps:            req.Reps,
 		RPE:             req.RPE,
 		DurationSeconds: req.DurationSeconds,
+		Completed:       completed,
 	})
 	if err != nil {
+		if errors.Is(err, workout.ErrWorkoutNotFound) {
+			httpx.WriteProblem(w, http.StatusNotFound, "Not Found", "Workout not found", "ERR_NOT_FOUND")
+			return
+		}
 		httpx.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), "ERR_LOG_SET")
 		return
 	}
@@ -280,7 +319,7 @@ func (h *Handler) handleLogSet(w http.ResponseWriter, r *http.Request, userID uu
 }
 
 func (h *Handler) handleUpdateSet(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
-	workoutID, ok := httpx.PathUUID(w, r, "id")
+	workoutID, ok := h.resolveWorkoutPathID(w, r, userID)
 	if !ok {
 		return
 	}
@@ -294,7 +333,7 @@ func (h *Handler) handleUpdateSet(w http.ResponseWriter, r *http.Request, userID
 		return
 	}
 
-	err := h.updateSetCmd.Handle(r.Context(), command.UpdateSetInput{
+	updatedSet, err := h.updateSetCmd.Handle(r.Context(), command.UpdateSetInput{
 		WorkoutID:       workoutID,
 		UserID:          userID,
 		SetID:           setID,
@@ -306,19 +345,42 @@ func (h *Handler) handleUpdateSet(w http.ResponseWriter, r *http.Request, userID
 		DurationSeconds: req.DurationSeconds,
 	})
 	if err != nil {
-		if errors.Is(err, workout.ErrWorkoutNotFound) {
-			httpx.WriteProblem(w, http.StatusNotFound, "Not Found", "Workout not found", "ERR_NOT_FOUND")
+		if errors.Is(err, workout.ErrWorkoutNotFound) || errors.Is(err, workout.ErrSetNotFound) {
+			httpx.WriteProblem(w, http.StatusNotFound, "Not Found", err.Error(), "ERR_NOT_FOUND")
 			return
 		}
 		httpx.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), "ERR_UPDATE_SET")
 		return
 	}
 
-	w.WriteHeader(http.StatusOK)
+	httpx.WriteJSON(w, http.StatusOK, mapSetDTO(updatedSet))
+}
+
+func (h *Handler) handleDeleteSet(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
+	workoutID, ok := h.resolveWorkoutPathID(w, r, userID)
+	if !ok {
+		return
+	}
+	setID, ok := httpx.PathUUID(w, r, "setId")
+	if !ok {
+		return
+	}
+
+	err := h.updateSetCmd.Delete(r.Context(), userID, workoutID, setID)
+	if err != nil {
+		if errors.Is(err, workout.ErrWorkoutNotFound) || errors.Is(err, workout.ErrSetNotFound) {
+			httpx.WriteProblem(w, http.StatusNotFound, "Not Found", err.Error(), "ERR_NOT_FOUND")
+			return
+		}
+		httpx.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), "ERR_DELETE_SET")
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) handleCancelWorkout(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
-	id, ok := httpx.PathUUID(w, r, "id")
+	id, ok := h.resolveWorkoutPathID(w, r, userID)
 	if !ok {
 		return
 	}

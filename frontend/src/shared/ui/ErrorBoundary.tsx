@@ -1,6 +1,8 @@
 import { Component, ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { Button } from './button.tsx';
+import { Card } from './card.tsx';
+import { t } from '../lib/i18n/i18n.ts';
 
 interface Props {
   children: ReactNode;
@@ -38,29 +40,31 @@ export class ErrorBoundary extends Component<Props, State> {
       }
 
       return (
-        <div className="min-h-[50vh] flex items-center justify-center p-6 bg-[#F4F3FA]">
-          <div className="bg-[#FFFFFF] border border-[#ECEAF6] rounded-[24px] p-6 sm:p-8 max-w-md w-full text-center space-y-4 shadow-[0_12px_32px_rgba(27,5,82,0.08)]">
-            <div className="w-12 h-12 rounded-[14px] bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600 mx-auto">
+        <div className="min-h-[50vh] flex items-center justify-center p-6 bg-[var(--bg-canvas)]">
+          <Card className="p-6 sm:p-8 max-w-md w-full text-center space-y-4">
+            <div className="w-12 h-12 rounded-[14px] bg-[var(--status-err-bg)] flex items-center justify-center text-[var(--status-err)] mx-auto">
               <AlertTriangle className="w-6 h-6" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-[#130F26]">Произошла ошибка при загрузке</h2>
-              <p className="text-xs text-[#5A5575] mt-1">
-                {this.state.error?.message || 'Не удалось отобразить данные. Попробуйте обновить страницу.'}
+              <h2 className="text-lg font-bold text-[var(--text-primary)]">
+                {t('error.boundaryTitle')}
+              </h2>
+              <p className="text-xs text-[var(--text-secondary)] mt-1">
+                {this.state.error?.message || t('error.boundaryDesc')}
               </p>
             </div>
             <div className="pt-2 flex justify-center gap-3">
               <Button
                 variant="primary"
-                size="sm"
+                size="md"
                 onClick={this.handleReset}
                 className="flex items-center gap-2"
               >
                 <RefreshCw className="w-4 h-4" />
-                <span>Обновить страницу</span>
+                <span>{t('error.reloadPage')}</span>
               </Button>
             </div>
-          </div>
+          </Card>
         </div>
       );
     }

@@ -1,5 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { useActiveWorkoutStore, hasProgress, loadInitialState } from './activeWorkoutStore.ts';
+import {
+  useActiveWorkoutStore,
+  hasProgress,
+  loadInitialState,
+  calculateWorkoutVolumeKg,
+  calculateWorkoutCardioTotals,
+} from './activeWorkoutStore.ts';
 import { ActiveWorkout } from './types.ts';
 
 // In-memory mock for localStorage in node environment
@@ -247,6 +253,76 @@ describe('ActiveWorkoutStore', () => {
         .getState()
         .isNoteUnread(['bench-1', 'bench press'], 'Узкий хват, локти 45 градусов, в следующий раз 85 кг')
     ).toBe(false);
+  });
+
+  it('contributes 0 kg to lifting volume for distance_duration and duration exercises', () => {
+    const exercises = [
+      {
+        measurementType: 'weight_reps',
+        sets: [
+          { setType: 'warmup', weightKg: 40, reps: 10, completed: true },
+          { setType: 'normal', weightKg: 80, reps: 8, completed: true },
+          { setType: 'normal', weightKg: 80, reps: 8, completed: false },
+        ],
+      },
+      {
+        measurementType: 'distance_duration',
+        sets: [
+          {
+            setType: 'normal',
+            weightKg: 5,
+            distanceKm: 5,
+            reps: 25,
+            durationSeconds: 1500,
+            completed: true,
+          },
+        ],
+      },
+      {
+        measurementType: 'duration',
+        sets: [
+          {
+            setType: 'normal',
+            weightKg: 0,
+            reps: 90,
+            durationSeconds: 90,
+            completed: true,
+          },
+        ],
+      },
+    ];
+
+    expect(calculateWorkoutVolumeKg(exercises)).toBe(640);
+    const cardio = calculateWorkoutCardioTotals(exercises);
+    expect(cardio.distanceKm).toBe(5);
+    expect(cardio.durationSeconds).toBe(1590);
+
+    // Pure cardio session contributes 0 kg to lifting tonnage
+    expect(calculateWorkoutVolumeKg([exercises[1], exercises[2]])).toBe(0);
+  });
+
+  it('preserves local programId and programDayNumber when hydrating remote workout', () => {
+    const store = useActiveWorkoutStore.getState();
+    store.startWorkout(
+      'w-prog-1',
+      'Upper Lower · Day 2',
+      'routine-2',
+      [],
+      'program-99',
+      2
+    );
+
+    store.hydrateRemoteWorkout({
+      id: 'w-prog-1',
+      name: 'Upper Lower · Day 2',
+      routineId: 'routine-2',
+      startedAt: new Date().toISOString(),
+      exercises: [],
+    });
+
+    const hydrated = useActiveWorkoutStore.getState().workout!;
+    expect(hydrated.programId).toBe('program-99');
+    expect(hydrated.programDayNumber).toBe(2);
   });
 });
 

@@ -74,7 +74,7 @@ export const Modal: React.FC<ModalProps> = ({
     >
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-[#090812]/55 dark:bg-black/70 backdrop-blur-[3px] transition-opacity"
+        className="fixed inset-0 bg-black/62 backdrop-blur-[2px] transition-opacity"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -82,11 +82,11 @@ export const Modal: React.FC<ModalProps> = ({
       {/* Dialog Surface */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative z-10 w-full mx-auto ${sizeStyles} bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-subtle)] ${
+        className={`relative z-10 w-full mx-auto ${sizeStyles} bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-strong)] ${
           isCompact
             ? 'rounded-[24px]'
-            : 'rounded-t-[26px] sm:rounded-[24px]'
-        } shadow-[0_24px_64px_rgba(10,6,28,0.28)] dark:shadow-[0_24px_64px_rgba(0,0,0,0.65)] flex flex-col max-h-[90dvh] sm:max-h-[85dvh] overflow-hidden ${className}`}
+            : 'rounded-t-[24px] sm:rounded-[24px]'
+        } shadow-[0_24px_60px_rgba(0,0,0,0.45)] flex flex-col max-h-[90dvh] sm:max-h-[85dvh] overflow-hidden ${className}`}
       >
         {/* Drag Indicator for non-compact mobile bottom sheets */}
         {!isCompact && (
@@ -96,12 +96,12 @@ export const Modal: React.FC<ModalProps> = ({
         )}
 
         {(title || effectiveIcon || !hideCloseButton) && (
-          <div className="px-5 pt-4 pb-3 flex items-start justify-between gap-3 shrink-0 border-b border-[var(--border-subtle)]">
+          <div className="px-5 pt-3.5 pb-3 flex items-center justify-between gap-3 shrink-0 border-b border-[var(--border-subtle)]">
             <div className="flex items-center gap-3 min-w-0 flex-1">
               {effectiveIcon && <div className="shrink-0">{effectiveIcon}</div>}
               <div className="min-w-0 flex-1">
                 {title && (
-                  <h2 className="text-[17px] font-bold text-[var(--text-primary)] tracking-tight leading-snug">
+                  <h2 className="text-[17px] font-bold text-[var(--text-primary)] tracking-[-0.02em] leading-snug">
                     {title}
                   </h2>
                 )}
@@ -117,7 +117,7 @@ export const Modal: React.FC<ModalProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label={t('common.close')}
-                className="w-8 h-8 rounded-full bg-[var(--bg-well)] hover:bg-[var(--bg-lilac)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] -mr-1.5 rounded-[12px] bg-transparent hover:bg-[var(--bg-well)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -131,7 +131,7 @@ export const Modal: React.FC<ModalProps> = ({
 
         {footer && (
           <div
-            className={`px-5 pb-5 pt-2 shrink-0 flex items-center gap-2.5 [&>*]:flex-1 sm:[&>*]:flex-initial sm:justify-end ${
+            className={`px-5 pb-5 pt-3 border-t border-[var(--border-subtle)] shrink-0 flex items-center gap-2.5 [&>*]:flex-1 sm:[&>*]:flex-initial sm:justify-end ${
               !isCompact ? 'pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5' : ''
             }`}
           >

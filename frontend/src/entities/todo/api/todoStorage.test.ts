@@ -139,4 +139,55 @@ describe('todoStorage offline-first persistence', () => {
     expect(deleted).toBe(true);
     expect(delSpy).toHaveBeenCalledWith(`/todos/${remoteOnlyId}`);
   });
+
+  it('does NOT double-count target_duration_minutes as focus minutes on toggleTodo and preserves Pomodoro logs', () => {
+    const task = todoStorage.createTodo({
+      title: 'Deep work architecture review',
+      category: 'work',
+      start_date: '2026-12-20',
+      target_duration_minutes: 45,
+    });
+
+    // Toggling task completion must log 0 focus minutes (NOT 45!)
+    todoStorage.toggleTodo(task.id, '2026-12-20');
+    const afterToggle = todoStorage.getDailySchedule('2026-12-20');
+    expect(afterToggle.total_spent_minutes).toBe(0);
+    const completedTask = afterToggle.todos.find((t) => t.id === task.id);
+    expect(completedTask?.total_spent_minutes).toBe(0);
+
+    // Actual focus session records real Pomodoro minutes
+    todoStorage.recordLocalFocusSession({
+      todoId: task.id,
+      taskTitle: task.title,
+      category: 'work',
+      durationMinutes: 25,
+      sessionType: 'pomodoro_work',
+      date: '2026-12-20',
+    });
+
+    const afterFocus = todoStorage.getDailySchedule('2026-12-20');
+    expect(afterFocus.total_spent_minutes).toBe(25);
+
+    // Unchecking the task must NOT erase the recorded 25m Pomodoro focus session
+    todoStorage.toggleTodo(task.id, '2026-12-20');
+    const afterUncheck = todoStorage.getDailySchedule('2026-12-20');
+    expect(afterUncheck.total_spent_minutes).toBe(25);
+  });
+
+  it('respects start_date for recurring daily habits', () => {
+    const habit = todoStorage.createTodo({
+      title: 'Evening mobility 10m',
+      event_type: 'habit',
+      start_date: '2026-12-20',
+    });
+
+    const beforeStart = todoStorage.getDailySchedule('2026-12-19');
+    expect(beforeStart.todos.some((t) => t.id === habit.id)).toBe(false);
+
+    const onStart = todoStorage.getDailySchedule('2026-12-20');
+    expect(onStart.todos.some((t) => t.id === habit.id)).toBe(true);
+
+    const futureDay = todoStorage.getDailySchedule('2026-12-25');
+    expect(futureDay.todos.some((t) => t.id === habit.id)).toBe(true);
+  });
 });

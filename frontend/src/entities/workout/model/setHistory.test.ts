@@ -179,4 +179,44 @@ describe('setHistory logic', () => {
     expect(extractExerciseHistory([unfinished, unchecked], 'ex-pullup')).toEqual([]);
   });
 
+  it('supports bodyweight_reps with 0 kg extra weight and duration exercises in Top 3 PRs', () => {
+    const bwWorkouts: WorkoutHistoryItem[] = [
+      {
+        id: 'w-bw-1',
+        name: 'Calisthenics',
+        status: 'finished',
+        started_at: '2026-11-10T10:00:00Z',
+        exercises: [
+          {
+            exercise_id: 'ex-dips',
+            exercise_name: 'Parallel Bar Dips',
+            measurement_type: 'bodyweight_reps',
+            sets: [
+              { id: 'd1', set_number: 1, set_type: 'normal', weight_kg: 0, reps: 12, completed: true },
+              { id: 'd2', set_number: 1, set_type: 'normal', weight_kg: 0, reps: 16, completed: true },
+            ],
+          },
+          {
+            exercise_id: 'ex-plank',
+            exercise_name: 'Plank',
+            measurement_type: 'duration',
+            sets: [
+              { id: 'p1', set_number: 1, set_type: 'normal', weight_kg: 0, reps: 0, duration_seconds: 95, completed: true },
+            ],
+          },
+        ],
+      },
+    ];
+
+    const dipRecords = extractExerciseHistory(bwWorkouts, 'ex-dips', 'Parallel Bar Dips');
+    expect(dipRecords).toHaveLength(2);
+    const topDips = getTop3BestForSet(dipRecords, 1);
+    expect(topDips.topRecords[0].weightKg).toBe(0);
+    expect(topDips.topRecords[0].reps).toBe(16);
+
+    const plankRecords = extractExerciseHistory(bwWorkouts, 'ex-plank', 'Plank');
+    expect(plankRecords).toHaveLength(1);
+    expect(plankRecords[0].durationSeconds).toBe(95);
+    expect(plankRecords[0].volumeKg).toBe(0);
+  });
 });

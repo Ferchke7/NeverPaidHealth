@@ -87,8 +87,20 @@ func (h *Handler) Routes() http.Handler {
 	// Programs & Multi-Day Splits
 	r.Get("/programs", httpx.RequireAuth(h.handleListPrograms))
 	r.Post("/programs", httpx.RequireAuth(h.handleCreateProgram))
+
+	// Active Program Selection, Day Progression & Deactivation
+	r.Get("/programs/active", httpx.RequireAuth(h.handleGetActiveProgram))
+	r.Post("/programs/active", httpx.RequireAuth(h.handleSetActiveProgram))
+	r.Delete("/programs/active", httpx.RequireAuth(h.handleDeactivateActiveProgram))
+	r.Put("/programs/active/day", httpx.RequireAuth(h.handleSetActiveProgramDay))
+	r.Post("/programs/active/advance", httpx.RequireAuth(h.handleAdvanceActiveProgramDay))
+
 	r.Get("/programs/user/active", httpx.RequireAuth(h.handleGetActiveProgram))
 	r.Post("/programs/user/active", httpx.RequireAuth(h.handleSetActiveProgram))
+	r.Delete("/programs/user/active", httpx.RequireAuth(h.handleDeactivateActiveProgram))
+	r.Put("/programs/user/active/day", httpx.RequireAuth(h.handleSetActiveProgramDay))
+	r.Post("/programs/user/active/advance", httpx.RequireAuth(h.handleAdvanceActiveProgramDay))
+
 	r.Get("/programs/user/installed", httpx.RequireAuth(h.handleListInstalledPrograms))
 	r.Get("/programs/{id}", httpx.RequireAuth(h.handleGetProgramByID))
 	r.Put("/programs/{id}", httpx.RequireAuth(h.handleUpdateProgram))
@@ -138,10 +150,12 @@ func (h *Handler) Routes() http.Handler {
 	r.Put("/workouts/{id}", httpx.RequireAuth(h.handleUpdateActiveWorkout))
 	r.Delete("/workouts/{id}", httpx.RequireAuth(h.handleCancelWorkout))
 	r.Post("/workouts/{id}/cancel", httpx.RequireAuth(h.handleCancelWorkout))
+	r.Post("/workouts/{id}/discard", httpx.RequireAuth(h.handleCancelWorkout))
 	r.Post("/workouts/{id}/finish", httpx.RequireAuth(h.handleFinishWorkout))
 	r.Post("/workouts/{id}/exercises", httpx.RequireAuth(h.handleAddExercise))
 	r.Post("/workouts/{id}/exercises/{exerciseId}/sets", httpx.RequireAuth(h.handleLogSet))
 	r.Put("/workouts/{id}/sets/{setId}", httpx.RequireAuth(h.handleUpdateSet))
+	r.Delete("/workouts/{id}/sets/{setId}", httpx.RequireAuth(h.handleDeleteSet))
 
 	return r
 }

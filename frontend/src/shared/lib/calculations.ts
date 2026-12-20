@@ -314,7 +314,13 @@ const CARDIO_KEYWORDS = [
 ];
 
 export function isCardioExercise(name?: string, measurementType?: string): boolean {
-  if (measurementType === 'time' || measurementType === 'cardio' || measurementType === 'distance_time') {
+  if (
+    measurementType === 'time' ||
+    measurementType === 'cardio' ||
+    measurementType === 'distance_time' ||
+    measurementType === 'duration' ||
+    measurementType === 'distance_duration'
+  ) {
     return true;
   }
   if (!name) return false;
@@ -338,10 +344,8 @@ export function calculateSimpleWorkoutSummary(
   let hasCardio = false;
 
   for (const ex of exercises) {
-    const cardio = isCardioExercise(
-      ex.exercise_name ?? ex.exerciseName,
-      ex.measurement_type ?? ex.measurementType
-    );
+    const mType = ex.measurement_type ?? ex.measurementType;
+    const cardio = isCardioExercise(ex.exercise_name ?? ex.exerciseName, mType);
     for (const s of ex.sets || []) {
       if (s.completed === false) continue;
       const setType = s.type || s.set_type || s.setType || 'normal';
@@ -353,11 +357,13 @@ export function calculateSimpleWorkoutSummary(
       const dist = Number(s.distance_km ?? s.distanceKm ?? 0);
 
       completedSets += 1;
-      if (cardio || dur > 0 || dist > 0) {
+      if (mType === 'duration') {
         hasCardio = true;
-        // If user logged minutes in reps field for a cardio exercise, treat it as minutes
-        cardioSeconds += dur > 0 ? dur : (cardio && reps > 0 ? reps * 60 : 0);
-        cardioDistanceKm += dist > 0 ? dist : (cardio && weight > 0 ? weight : 0);
+        cardioSeconds += dur > 0 ? dur : reps;
+      } else if (mType === 'distance_duration' || cardio || dur > 0 || dist > 0) {
+        hasCardio = true;
+        cardioSeconds += dur > 0 ? dur : cardio && reps > 0 ? reps * 60 : 0;
+        cardioDistanceKm += dist > 0 ? dist : cardio && weight > 0 ? weight : 0;
       } else {
         hasStrength = true;
         totalReps += reps;

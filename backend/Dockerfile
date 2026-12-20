@@ -19,6 +19,7 @@ COPY services/training/go.mod services/training/go.sum* ./services/training/
 COPY services/progress/go.mod services/progress/go.sum* ./services/progress/
 COPY services/body/go.mod services/body/go.sum* ./services/body/
 COPY services/coach/go.mod services/coach/go.sum* ./services/coach/
+COPY services/todo/go.mod services/todo/go.sum* ./services/todo/
 COPY archtest/go.mod archtest/go.sum* ./archtest/
 
 # Download dependencies
@@ -44,6 +45,6 @@ RUN apk add --no-cache ca-certificates tzdata
 WORKDIR /app
 COPY --from=builder /app/bin/service /app/service
 
-EXPOSE 8080 8081 8082 8083 8084 8085
+EXPOSE 8080 8081 8082 8083 8084 8085 8086 8087
 
 ENTRYPOINT ["/app/service"]

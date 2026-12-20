@@ -40,13 +40,21 @@ func (h *Handler) Routes() http.Handler {
 	r.Post("/nutrition/estimate-text", httpx.RequireAuth(h.handleEstimateText))
 	r.Post("/coach/nutrition/estimate-text", httpx.RequireAuth(h.handleEstimateText))
 
-	// Meal Logs
+	// Meal Logs & Daily Water
 	r.Get("/nutrition/today", httpx.RequireAuth(h.handleGetTodayNutrition))
 	r.Get("/coach/nutrition/today", httpx.RequireAuth(h.handleGetTodayNutrition))
+	r.Get("/nutrition/daily", httpx.RequireAuth(h.handleGetTodayNutrition))
+	r.Get("/coach/nutrition/daily", httpx.RequireAuth(h.handleGetTodayNutrition))
 	r.Post("/nutrition/meals", httpx.RequireAuth(h.handleSaveMeal))
 	r.Post("/coach/nutrition/meals", httpx.RequireAuth(h.handleSaveMeal))
+	r.Put("/nutrition/meals/{id}", httpx.RequireAuth(h.handleUpdateMeal))
+	r.Put("/coach/nutrition/meals/{id}", httpx.RequireAuth(h.handleUpdateMeal))
 	r.Delete("/nutrition/meals/{id}", httpx.RequireAuth(h.handleDeleteMeal))
 	r.Delete("/coach/nutrition/meals/{id}", httpx.RequireAuth(h.handleDeleteMeal))
+	r.Get("/nutrition/water", httpx.RequireAuth(h.handleGetWater))
+	r.Get("/coach/nutrition/water", httpx.RequireAuth(h.handleGetWater))
+	r.Put("/nutrition/water", httpx.RequireAuth(h.handleSaveWater))
+	r.Put("/coach/nutrition/water", httpx.RequireAuth(h.handleSaveWater))
 
 	return r
 }

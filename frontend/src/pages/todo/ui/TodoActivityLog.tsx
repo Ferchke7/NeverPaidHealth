@@ -1,5 +1,5 @@
 import React from 'react';
-import { History, CheckCircle2, Trash2 } from 'lucide-react';
+import { History, CheckCircle2, Trash2, Timer } from 'lucide-react';
 import { Card } from '../../../shared/ui/card.tsx';
 import { ActivityLogItem, TodoCategory } from '../../../entities/todo/model/types.ts';
 import { useTranslation } from '../../../shared/lib/i18n/i18n.ts';
@@ -17,101 +17,83 @@ export const TodoActivityLog: React.FC<TodoActivityLogProps> = ({
 }) => {
   const { t } = useTranslation();
 
-  const totalMinutes = logs.reduce((acc, l) => acc + (l.duration_minutes || 0), 0);
-  const totalHours = Math.floor(totalMinutes / 60);
-  const remMinutes = totalMinutes % 60;
-  const hUnit = t('todo.hourShort') || 'ч';
-  const mUnit = t('todo.minuteShort') || 'м';
+  // Only actual focus logs contribute to focus minutes
+  const focusLogs = logs.filter((l) => l.session_type !== 'task_completed');
+  const totalMinutes = focusLogs.reduce((acc, l) => acc + (l.duration_minutes || 0), 0);
 
   const getCategoryLabel = (cat: TodoCategory) =>
     t(`todo.cat.${cat}` as Parameters<typeof t>[0]) || cat;
 
   return (
-    <Card className="p-4 sm:p-5 space-y-3">
-      {/* Header bar */}
-      <div className="flex items-center justify-between gap-2 flex-wrap border-b border-[#ECEAF6] pb-3">
-        <h2 className="text-[14px] font-bold text-[#1E1B4B] flex items-center gap-2">
-          <History className="w-4 h-4 text-[#6D28D9]" />
+    <Card className="p-4 space-y-3">
+      <div className="flex items-center justify-between gap-2 flex-wrap border-b border-[var(--border-subtle)] pb-2.5">
+        <h2 className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+          <History className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
           <span>{t('todo.sessionsLog', { date: selectedDate })}</span>
         </h2>
-        <span className="text-[12px] text-[#6B7280] font-mono tabular-nums">
-          {t('todo.totalSummary') || 'Итого:'}{' '}
-          <strong className="text-[#6D28D9]">
-            {totalHours > 0 ? `${totalHours}${hUnit} ` : ''}
-            {remMinutes}
-            {mUnit}
-          </strong>{' '}
-          ({t('todo.activityLogEntries', { count: logs.length }) || `${logs.length}`})
+        <span className="text-xs text-[var(--text-secondary)] tabular-nums">
+          {t('todo.focusSpentSummary', { minutes: totalMinutes })}
         </span>
       </div>
 
       {logs.length === 0 ? (
-        <div className="p-6 text-center bg-[#F8F7FC] border border-dashed border-[#DDD6FE] rounded-[12px] text-[12px] text-[#6B7280] leading-relaxed">
+        <div className="py-5 text-center text-xs text-[var(--text-secondary)]">
           {t('todo.noActivity')}
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="divide-y divide-[var(--border-subtle)]">
           {logs.map((log) => {
             const startTime = new Date(log.started_at).toLocaleTimeString([], {
               hour: '2-digit',
               minute: '2-digit',
             });
-            const endTime = new Date(log.ended_at).toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-            });
+            const isFocus = log.session_type !== 'task_completed';
 
             return (
               <div
                 key={log.id}
-                className="bg-[#F8F7FC] border border-[#ECEAF6] rounded-[12px] p-3 flex items-center justify-between gap-3"
+                className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
               >
-                <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <div className="w-9 h-9 rounded-[10px] bg-[#ECFDF5] border border-[#A7F3D0] flex items-center justify-center text-[#10B981] shrink-0">
-                    <CheckCircle2 className="w-4 h-4" />
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div
+                    className={`w-8 h-8 rounded-[9px] border flex items-center justify-center shrink-0 ${
+                      isFocus
+                        ? 'bg-[var(--accent-muted)] border-[var(--accent-primary)]/30 text-[var(--accent-primary)]'
+                        : 'bg-[var(--status-ok-bg)] border-[var(--status-ok)]/30 text-[var(--status-ok)]'
+                    }`}
+                  >
+                    {isFocus ? (
+                      <Timer className="w-3.5 h-3.5" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    )}
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-bold text-[#1E1B4B] text-[13px] truncate">
-                        {log.task_title}
-                      </span>
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-[6px] bg-white border border-[#ECEAF6] text-[#6B7280]">
-                        {getCategoryLabel(log.category)}
-                      </span>
+                    <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                      {log.task_title}
                     </div>
-
-                    <div className="text-[12px] text-[#6B7280] flex items-center gap-2 mt-0.5 flex-wrap">
-                      <span className="font-mono tabular-nums text-[#1E1B4B] font-medium">
-                        {startTime} — {endTime}
-                      </span>
-                      <span className="text-[#CBD5E1]">·</span>
-                      <span className="capitalize">{log.session_type}</span>
-                      {log.notes && (
-                        <>
-                          <span className="text-[#CBD5E1]">·</span>
-                          <span className="text-[#6B7280] truncate max-w-[200px]">
-                            {log.notes}
-                          </span>
-                        </>
-                      )}
+                    <div className="text-[11px] text-[var(--text-secondary)] tabular-nums truncate">
+                      {startTime} · {getCategoryLabel(log.category)}
                     </div>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <div className="text-[13px] font-bold text-[#6D28D9] font-mono tabular-nums">
-                    +{log.duration_minutes} {t('common.minutes') || 'мин'}
-                  </div>
+                  {isFocus && log.duration_minutes > 0 && (
+                    <span className="text-xs font-bold text-[var(--accent-primary)] tabular-nums">
+                      +{log.duration_minutes} {t('common.min')}
+                    </span>
+                  )}
 
                   <button
                     type="button"
                     onClick={() => onDeleteLog(log.id)}
-                    className="min-h-[40px] min-w-[40px] rounded-[10px] bg-white hover:bg-[#FEF2F2] border border-[#ECEAF6] hover:border-[#FECACA] text-[#6B7280] hover:text-[#EF4444] flex items-center justify-center transition-colors cursor-pointer"
-                    title={t('common.delete') || 'Удалить'}
-                    aria-label={t('common.delete') || 'Удалить'}
+                    className="w-9 h-9 rounded-[8px] hover:bg-[var(--status-err-bg)] text-[var(--text-muted)] hover:text-[var(--status-err)] flex items-center justify-center transition-colors cursor-pointer"
+                    title={t('common.delete')}
+                    aria-label={t('common.delete')}
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>

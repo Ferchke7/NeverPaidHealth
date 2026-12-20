@@ -1,25 +1,38 @@
-import { readNutritionNumber } from '@/entities/nutrition';
-import { toLocalDateKey } from '@/shared/lib/dates.ts';
 import React, { useMemo, useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Camera,
   Trash2,
   Sparkles,
-  Flame,
   CheckCircle2,
   Upload,
   Utensils,
   AlertTriangle,
-  FileText,
   RefreshCw,
   Droplets,
   Pencil,
   Copy,
   RotateCcw,
+  Plus,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  MoreHorizontal,
 } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { readNutritionNumber } from '@/entities/nutrition';
+import { toLocalDateKey, formatDate } from '@/shared/lib/dates.ts';
 import { apiClient } from '../../../shared/api/client.ts';
-import { Card, Button, Input, Textarea } from '../../../shared/ui/index.ts';
+import {
+  Card,
+  Badge,
+  Button,
+  Input,
+  Textarea,
+  Modal,
+  Tabs,
+  ProgressBar,
+} from '../../../shared/ui/index.ts';
 import { useTranslation } from '../../../shared/lib/i18n/i18n.ts';
 import { usePageSEO } from '../../../shared/lib/seo/usePageSEO.ts';
 import { useAuthStore } from '../../../entities/user/model/authStore.ts';
@@ -64,6 +77,12 @@ interface MealLog {
   logged_at: string;
 }
 
+interface WaterLogResponse {
+  date: string;
+  water_ml: number;
+  goal_ml: number;
+}
+
 interface DailyNutritionSummary {
   date: string;
   total_calories: number;
@@ -74,38 +93,57 @@ interface DailyNutritionSummary {
   target_protein_g: number;
   target_carbs_g: number;
   target_fat_g: number;
+  water_ml?: number;
+  water_goal_ml?: number;
   meals: MealLog[];
+}
+
+function parseLocalDate(dateStr: string): Date {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (y && m && d) return new Date(y, m - 1, d);
+  return new Date();
+}
+
+function formatGramOneDecimal(value: number): string {
+  const safe = Number.isFinite(value) ? Math.max(0, value) : 0;
+  const rounded = Math.round(safe * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
 
 export const NutritionPage: React.FC = () => {
   usePageSEO({ pageKey: 'nutrition', canonicalPath: '/nutrition' });
   const { t, language } = useTranslation();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
 
-  // Water Tracker State
-  const [selectedDate, setSelectedDate] = useState(() => toLocalDateKey(new Date()));
-  const todayKey = selectedDate;
+  const todayKey = toLocalDateKey(new Date());
+  const [selectedDate, setSelectedDate] = useState(() => todayKey);
+  const [isDateModalOpen, setIsDateModalOpen] = useState(false);
+  const [isLogModalOpen, setIsLogModalOpen] = useState(false);
+  const [isPhotoPickerOpen, setIsPhotoPickerOpen] = useState(false);
+  const [isWaterResetConfirmOpen, setIsWaterResetConfirmOpen] = useState(false);
+  const [mealPendingDelete, setMealPendingDelete] = useState<MealLog | null>(null);
+  const [openMenuMealId, setOpenMenuMealId] = useState<string | null>(null);
+
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  const waterStorageKey = user?.id ? `np_water_${user.id}_${todayKey}` : `np_water_${todayKey}`;
-  const [waterMl, setWaterMl] = useState<number>(() => {
-    const stored = Number(localStorage.getItem(waterStorageKey) || '0');
-    return Number.isFinite(stored) ? Math.max(0, stored) : 0;
-  });
-  useEffect(() => {
-    const stored = Number(localStorage.getItem(waterStorageKey) || '0');
-    setWaterMl(Number.isFinite(stored) ? Math.max(0, stored) : 0);
-  }, [waterStorageKey]);
-  const targetWaterMl = 2500;
-  const waterPct = Math.min(100, Math.round((waterMl / targetWaterMl) * 100));
+  const waterStorageKey = user?.id
+    ? `np_water_${user.id}_${selectedDate}`
+    : `np_water_${selectedDate}`;
 
-  const addWater = (amount: number) => {
-    const updated = Math.max(0, waterMl + amount);
-    setWaterMl(updated);
-    localStorage.setItem(waterStorageKey, updated.toString());
+  const readLocalWater = (key: string): number => {
+    try {
+      const stored = Number(localStorage.getItem(key) || '0');
+      return Number.isFinite(stored) ? Math.max(0, stored) : 0;
+    } catch {
+      return 0;
+    }
   };
 
-  // Inline builder & draft state
+  const [waterMl, setWaterMl] = useState<number>(() => readLocalWater(waterStorageKey));
+
+  // Modal Log / Edit Draft State
   const [activeLogTab, setActiveLogTab] = useState<'photo' | 'text' | 'manual'>('photo');
   const [selectedMealType, setSelectedMealType] = useState<string>('lunch');
 
@@ -117,6 +155,8 @@ export const NutritionPage: React.FC = () => {
   const [scanResult, setScanResult] = useState<MealAnalysisResult | null>(null);
 
   const [editingMealId, setEditingMealId] = useState<string | null>(null);
+  const [editingMealLoggedAt, setEditingMealLoggedAt] = useState<string | null>(null);
+  const [isAiDraftEstimate, setIsAiDraftEstimate] = useState(false);
   const [draftItems, setDraftItems] = useState<MealItem[]>([]);
   const [editMealName, setEditMealName] = useState('');
   const [editCalories, setEditCalories] = useState('');
@@ -124,44 +164,103 @@ export const NutritionPage: React.FC = () => {
   const [editCarbs, setEditCarbs] = useState('');
   const [editFat, setEditFat] = useState('');
 
-  const [isPhotoPickerOpen, setIsPhotoPickerOpen] = useState(false);
+  // Format selectedDate accurately (never hardcoded to new Date()!)
+  const formattedSelectedDate = useMemo(
+    () => formatDate(selectedDate, language),
+    [selectedDate, language]
+  );
 
-  // Today formatted date + timezone badge
-  const { formattedDate, tzLabel } = useMemo(() => {
-    const now = new Date();
-    const locale = language === 'ru' ? 'ru-RU' : language === 'uz' ? 'uz-Latn-UZ' : 'en-US';
-    const dateStr = new Intl.DateTimeFormat(locale, {
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-    }).format(now);
-    const offsetMinutes = -now.getTimezoneOffset();
-    const offsetSign = offsetMinutes >= 0 ? '+' : '-';
-    const absHours = Math.floor(Math.abs(offsetMinutes) / 60);
-    const absMins = Math.abs(offsetMinutes) % 60;
-    const tz = absMins === 0 ? `UTC${offsetSign}${absHours}` : `UTC${offsetSign}${absHours}:${String(absMins).padStart(2, '0')}`;
-    return { formattedDate: dateStr, tzLabel: tz };
-  }, [language]);
-
-  // Fetch today's nutrition
+  // Fetch day's nutrition summary
   const { data: summary, isLoading } = useQuery<DailyNutritionSummary>({
     queryKey: ['nutrition', 'day', user?.id, selectedDate, timezone],
-    queryFn: () => apiClient.get(`/nutrition/today?${new URLSearchParams({ date: selectedDate, timezone })}`),
+    queryFn: () =>
+      apiClient.get(
+        `/nutrition/today?${new URLSearchParams({ date: selectedDate, timezone })}`
+      ),
   });
 
-  const resetDraft = () => {
-    setEditingMealId(null);
-    setSelectedImage(null);
+  // Fetch day's water from backend + sync local fallback
+  const { data: remoteWater } = useQuery<WaterLogResponse>({
+    queryKey: ['nutrition', 'water', user?.id, selectedDate],
+    queryFn: () =>
+      apiClient.get<WaterLogResponse>(
+        `/nutrition/water?${new URLSearchParams({ date: selectedDate })}`
+      ),
+    enabled: isAuthenticated,
+  });
+
+  useEffect(() => {
+    if (typeof remoteWater?.water_ml === 'number') {
+      setWaterMl(Math.max(0, remoteWater.water_ml));
+      try {
+        localStorage.setItem(waterStorageKey, String(Math.max(0, remoteWater.water_ml)));
+      } catch {
+        // ignore
+      }
+    } else if (typeof summary?.water_ml === 'number') {
+      setWaterMl(Math.max(0, summary.water_ml));
+    } else {
+      setWaterMl(readLocalWater(waterStorageKey));
+    }
+  }, [remoteWater?.water_ml, summary?.water_ml, waterStorageKey]);
+
+  const targetWaterMl =
+    user?.water_goal_ml ||
+    remoteWater?.goal_ml ||
+    summary?.water_goal_ml ||
+    Number(localStorage.getItem('np_nutrition_target_water_ml')) ||
+    2500;
+
+  const waterMutation = useMutation({
+    mutationFn: (nextWaterMl: number) =>
+      apiClient.put<WaterLogResponse>('/nutrition/water', {
+        date: selectedDate,
+        water_ml: nextWaterMl,
+        goal_ml: targetWaterMl,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ['nutrition', 'water', user?.id, selectedDate],
+      });
+    },
+  });
+
+  const updateWater = (nextWaterMl: number) => {
+    const clamped = Math.max(0, Math.round(nextWaterMl));
+    setWaterMl(clamped);
+    try {
+      localStorage.setItem(waterStorageKey, String(clamped));
+    } catch {
+      // ignore
+    }
+    if (isAuthenticated) {
+      waterMutation.mutate(clamped);
+    }
+  };
+
+  // Clear stale draft macro fields before starting a fresh AI run (preserving user's input text/notes!)
+  const clearDraftFieldsBeforeAI = () => {
     setScanResult(null);
     setTextResult(null);
-    setScanNotes('');
-    setTextDescription('');
     setDraftItems([]);
     setEditMealName('');
     setEditCalories('');
     setEditProtein('');
     setEditCarbs('');
     setEditFat('');
+    setIsAiDraftEstimate(false);
+  };
+
+  const resetAllDraft = () => {
+    setEditingMealId(null);
+    setEditingMealLoggedAt(null);
+    setSelectedImage(null);
+    setScanNotes('');
+    setTextDescription('');
+    clearDraftFieldsBeforeAI();
+    analyzeMutation.reset();
+    analyzeTextMutation.reset();
+    saveMealMutation.reset();
   };
 
   // Analyze Photo Mutation
@@ -173,12 +272,13 @@ export const NutritionPage: React.FC = () => {
       }),
     onSuccess: (data) => {
       setScanResult(data);
+      setIsAiDraftEstimate(true);
       setDraftItems(data.items || []);
       setEditMealName(data.meal_name || '');
-      setEditCalories(String(data.total_calories || 0));
-      setEditProtein(String(data.total_protein_g || 0));
-      setEditCarbs(String(data.total_carbs_g || 0));
-      setEditFat(String(data.total_fat_g || 0));
+      setEditCalories(String(Math.round(data.total_calories || 0)));
+      setEditProtein(formatGramOneDecimal(data.total_protein_g || 0));
+      setEditCarbs(formatGramOneDecimal(data.total_carbs_g || 0));
+      setEditFat(formatGramOneDecimal(data.total_fat_g || 0));
     },
   });
 
@@ -191,22 +291,42 @@ export const NutritionPage: React.FC = () => {
       }),
     onSuccess: (data) => {
       setTextResult(data);
+      setIsAiDraftEstimate(true);
       setDraftItems(data.items || []);
       setEditMealName(data.meal_name || '');
-      setEditCalories(String(data.total_calories || 0));
-      setEditProtein(String(data.total_protein_g || 0));
-      setEditCarbs(String(data.total_carbs_g || 0));
-      setEditFat(String(data.total_fat_g || 0));
+      setEditCalories(String(Math.round(data.total_calories || 0)));
+      setEditProtein(formatGramOneDecimal(data.total_protein_g || 0));
+      setEditCarbs(formatGramOneDecimal(data.total_carbs_g || 0));
+      setEditFat(formatGramOneDecimal(data.total_fat_g || 0));
     },
   });
 
-  // Save Meal Mutation
+  // Save / Update Meal Mutation (uses PUT /nutrition/meals/{id} when editing!)
   const saveMealMutation = useMutation({
-    mutationFn: (mealData: Partial<MealLog>) =>
-      apiClient.post<MealLog>('/nutrition/meals', mealData),
+    mutationFn: async (params: { id?: string | null; payload: Partial<MealLog> }) => {
+      if (params.id) {
+        try {
+          return await apiClient.put<MealLog>(
+            `/nutrition/meals/${params.id}`,
+            params.payload
+          );
+        } catch {
+          // Safe fallback if backend instance lacks PUT
+          const created = await apiClient.post<MealLog>(
+            '/nutrition/meals',
+            params.payload
+          );
+          await apiClient.delete(`/nutrition/meals/${params.id}`);
+          return created;
+        }
+      }
+      return apiClient.post<MealLog>('/nutrition/meals', params.payload);
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['nutrition'] });
       void queryClient.invalidateQueries({ queryKey: ['coach-insights'] });
+      setIsLogModalOpen(false);
+      resetAllDraft();
     },
   });
 
@@ -214,19 +334,19 @@ export const NutritionPage: React.FC = () => {
   const deleteMealMutation = useMutation({
     mutationFn: (mealId: string) => apiClient.delete(`/nutrition/meals/${mealId}`),
     onSuccess: () => {
+      setMealPendingDelete(null);
       void queryClient.invalidateQueries({ queryKey: ['nutrition'] });
       void queryClient.invalidateQueries({ queryKey: ['coach-insights'] });
     },
   });
 
-  // Photo captured callback from SmartPhotoPickerModal
   const handlePhotoCaptured = (photo: CompressedPhoto) => {
     setEditingMealId(null);
+    setEditingMealLoggedAt(null);
     setSelectedImage(photo.dataUrl);
-    setScanResult(null);
-    setTextResult(null);
-    setDraftItems([]);
+    clearDraftFieldsBeforeAI();
     setActiveLogTab('photo');
+    setIsLogModalOpen(true);
 
     analyzeMutation.mutate({
       image_base64: photo.dataUrl,
@@ -235,50 +355,68 @@ export const NutritionPage: React.FC = () => {
     });
   };
 
+  const handleOpenAddModal = (initialTab: 'photo' | 'text' | 'manual' = 'photo') => {
+    resetAllDraft();
+    setActiveLogTab(initialTab);
+    setIsLogModalOpen(true);
+  };
+
   const handleEditMeal = (meal: MealLog) => {
+    resetAllDraft();
     setEditingMealId(meal.id);
+    setEditingMealLoggedAt(meal.logged_at || null);
     setSelectedMealType(meal.meal_type || 'lunch');
     setSelectedImage(meal.photo_url || null);
-    setScanResult(null);
-    setTextResult(null);
     setDraftItems(meal.items || []);
     setEditMealName(meal.name);
     setEditCalories(String(meal.calories));
-    setEditProtein(String(meal.protein_g));
-    setEditCarbs(String(meal.carbs_g));
-    setEditFat(String(meal.fat_g));
+    setEditProtein(formatGramOneDecimal(meal.protein_g));
+    setEditCarbs(formatGramOneDecimal(meal.carbs_g));
+    setEditFat(formatGramOneDecimal(meal.fat_g));
     setActiveLogTab('manual');
+    setIsLogModalOpen(true);
   };
 
-  const selectedLoggedAt = () =>
-    selectedDate === toLocalDateKey(new Date())
-      ? new Date().toISOString()
-      : new Date(`${selectedDate}T12:00:00`).toISOString();
+  const buildLoggedAtForSelectedDate = (): string => {
+    if (selectedDate === todayKey) {
+      return new Date().toISOString();
+    }
+    const now = new Date();
+    const d = parseLocalDate(selectedDate);
+    d.setHours(now.getHours(), now.getMinutes(), 0, 0);
+    return d.toISOString();
+  };
 
-  const handleSaveMeal = async () => {
-    // Explicit zero is a valid correction to an AI estimate.
+  const handleSaveMeal = () => {
     const manual = activeLogTab === 'manual';
     const result = manual ? null : activeLogTab === 'photo' ? scanResult : textResult;
     const mealName = editMealName.trim() || result?.meal_name || t('nutrition.logMeal');
-    const cals = Math.round(readNutritionNumber(editCalories, manual ? 0 : result?.total_calories));
-    const protein = readNutritionNumber(editProtein, manual ? 0 : result?.total_protein_g);
-    const carbs = readNutritionNumber(editCarbs, manual ? 0 : result?.total_carbs_g);
-    const fat = readNutritionNumber(editFat, manual ? 0 : result?.total_fat_g);
+    const cals = Math.round(
+      readNutritionNumber(editCalories, manual ? 0 : result?.total_calories)
+    );
+    const protein = Number(
+      readNutritionNumber(editProtein, manual ? 0 : result?.total_protein_g).toFixed(1)
+    );
+    const carbs = Number(
+      readNutritionNumber(editCarbs, manual ? 0 : result?.total_carbs_g).toFixed(1)
+    );
+    const fat = Number(
+      readNutritionNumber(editFat, manual ? 0 : result?.total_fat_g).toFixed(1)
+    );
 
     const itemsToSave =
       draftItems.length > 0
         ? draftItems
         : activeLogTab === 'photo'
-          ? scanResult?.items || []
-          : activeLogTab === 'text'
-            ? textResult?.items || []
-            : [];
+        ? scanResult?.items || []
+        : activeLogTab === 'text'
+        ? textResult?.items || []
+        : [];
 
-    const prevId = editingMealId;
-
-    try {
-      await saveMealMutation.mutateAsync({
-        logged_at: selectedLoggedAt(),
+    saveMealMutation.mutate({
+      id: editingMealId,
+      payload: {
+        logged_at: editingMealLoggedAt || buildLoggedAtForSelectedDate(),
         meal_type: selectedMealType,
         name: mealName,
         calories: cals,
@@ -287,856 +425,992 @@ export const NutritionPage: React.FC = () => {
         fat_g: fat,
         photo_url: selectedImage || undefined,
         items: itemsToSave,
-      });
-
-      if (prevId) {
-        await deleteMealMutation.mutateAsync(prevId);
-      }
-      resetDraft();
-    } catch {
-      // Error surfaced cleanly via saveMealMutation.isError
-    }
+      },
+    });
   };
 
-  // User Profile Nutrition Targets
+  // Nutrition Targets & Custom Goal Detection
+  const customStoredCals = Number(localStorage.getItem('np_nutrition_target_calories')) || 0;
+  const hasCustomGoal = Boolean(
+    (user?.calorie_target && user.calorie_target > 0) ||
+      (user?.target_calories && user.target_calories > 0) ||
+      customStoredCals > 0
+  );
+
   const targetCals =
+    user?.calorie_target ||
     user?.target_calories ||
-    Number(localStorage.getItem('np_nutrition_target_calories')) ||
+    customStoredCals ||
     summary?.target_calories ||
     2500;
 
   const targetProtein =
+    user?.protein_target_g ||
     user?.target_protein_g ||
     Number(localStorage.getItem('np_nutrition_target_protein_g')) ||
     summary?.target_protein_g ||
     170;
 
   const targetCarbs =
+    user?.carbs_target_g ||
     user?.target_carbs_g ||
     Number(localStorage.getItem('np_nutrition_target_carbs_g')) ||
     summary?.target_carbs_g ||
     280;
 
   const targetFat =
+    user?.fat_target_g ||
     user?.target_fat_g ||
     Number(localStorage.getItem('np_nutrition_target_fat_g')) ||
     summary?.target_fat_g ||
     70;
 
-  // Calculations
-  const totalCals = summary?.total_calories || 0;
+  const totalCals = Math.round(summary?.total_calories || 0);
   const remCals = targetCals - totalCals;
-  const calsPct = targetCals > 0 ? Math.min(100, Math.round((totalCals / targetCals) * 100)) : 0;
+  const isOverCals = remCals < 0;
+  const calsBarPct =
+    targetCals > 0 ? Math.min(100, Math.round((totalCals / targetCals) * 100)) : 0;
 
-  const totalProtein = Math.round(summary?.total_protein_g || 0);
-  const proteinPct = targetProtein > 0 ? Math.min(100, Math.round((totalProtein / targetProtein) * 100)) : 0;
+  const totalProtein = Number((summary?.total_protein_g || 0).toFixed(1));
+  const proteinBarPct =
+    targetProtein > 0
+      ? Math.min(100, Math.round((totalProtein / targetProtein) * 100))
+      : 0;
 
-  const totalCarbs = Math.round(summary?.total_carbs_g || 0);
-  const carbsPct = targetCarbs > 0 ? Math.min(100, Math.round((totalCarbs / targetCarbs) * 100)) : 0;
+  const totalCarbs = Number((summary?.total_carbs_g || 0).toFixed(1));
+  const carbsBarPct =
+    targetCarbs > 0 ? Math.min(100, Math.round((totalCarbs / targetCarbs) * 100)) : 0;
 
-  const totalFat = Math.round(summary?.total_fat_g || 0);
-  const fatPct = targetFat > 0 ? Math.min(100, Math.round((totalFat / targetFat) * 100)) : 0;
+  const totalFat = Number((summary?.total_fat_g || 0).toFixed(1));
+  const fatBarPct =
+    targetFat > 0 ? Math.min(100, Math.round((totalFat / targetFat) * 100)) : 0;
 
-  // Quick food presets based on language
+  const waterPct =
+    targetWaterMl > 0 ? Math.min(100, Math.round((waterMl / targetWaterMl) * 100)) : 0;
+
   const foodPresets = [
     { label: t('nutrition.presetPlov'), val: t('nutrition.presetPlovVal') },
     { label: t('nutrition.presetChicken'), val: t('nutrition.presetChickenVal') },
     { label: t('nutrition.presetEggs'), val: t('nutrition.presetEggsVal') },
-    { label: t('nutrition.presetSteak'), val: t('nutrition.presetSteakVal') },
-    { label: t('nutrition.presetSamsa'), val: t('nutrition.presetSamsaVal') },
     { label: t('nutrition.presetOatmeal'), val: t('nutrition.presetOatmealVal') },
-    { label: t('nutrition.presetShawarma'), val: t('nutrition.presetShawarmaVal') },
     { label: t('nutrition.presetCottage'), val: t('nutrition.presetCottageVal') },
   ];
 
-  const activeResult = activeLogTab === 'photo' ? scanResult : activeLogTab === 'text' ? textResult : null;
+  const activeResult =
+    activeLogTab === 'photo'
+      ? scanResult
+      : activeLogTab === 'text'
+      ? textResult
+      : null;
+
+  // Explicit 0 kcal or 0 g is valid!
   const hasDraftValues =
     editMealName.trim().length > 0 ||
-    (parseInt(editCalories, 10) || 0) > 0 ||
-    (parseFloat(editProtein) || 0) > 0 ||
-    (parseFloat(editCarbs) || 0) > 0 ||
-    (parseFloat(editFat) || 0) > 0;
+    editCalories.trim() !== '' ||
+    editProtein.trim() !== '' ||
+    editCarbs.trim() !== '' ||
+    editFat.trim() !== '' ||
+    Boolean(activeResult);
 
-  const macroBars = [
-    {
-      key: 'energy',
-      label: t('nutrition.energyLabel'),
-      current: totalCals,
-      target: targetCals,
-      unit: t('nutrition.kcalUnit'),
-      pct: calsPct,
-      over: totalCals > targetCals,
-    },
-    {
-      key: 'protein',
-      label: t('nutrition.protein'),
-      current: totalProtein,
-      target: targetProtein,
-      unit: t('nutrition.gramUnit'),
-      pct: proteinPct,
-      over: false,
-    },
-    {
-      key: 'carbs',
-      label: t('nutrition.carbs'),
-      current: totalCarbs,
-      target: targetCarbs,
-      unit: t('nutrition.gramUnit'),
-      pct: carbsPct,
-      over: totalCarbs > targetCarbs,
-    },
-    {
-      key: 'fat',
-      label: t('nutrition.fat'),
-      current: totalFat,
-      target: targetFat,
-      unit: t('nutrition.gramUnit'),
-      pct: fatPct,
-      over: totalFat > targetFat,
-    },
-  ];
+  // Chronological meals list
+  const mealsList = useMemo(() => {
+    const raw = Array.isArray(summary?.meals) ? summary.meals : [];
+    return [...raw].sort(
+      (a, b) => new Date(a.logged_at).getTime() - new Date(b.logged_at).getTime()
+    );
+  }, [summary?.meals]);
 
-  const mealsList = summary?.meals || [];
-  const waterGlasses = Math.floor(waterMl / 250);
+  const shiftDate = (days: number) => {
+    const d = parseLocalDate(selectedDate);
+    d.setDate(d.getDate() + days);
+    setSelectedDate(toLocalDateKey(d));
+  };
 
   return (
-    <div className="space-y-6 pb-12 max-w-6xl mx-auto">
-      {/* 1 & 2. Royal Violet Nutrition Calorie Hero + Overlapping 4-Macro Floating Card (Figma 06 / 18) */}
-      <section className="relative">
-        <div className="royal-hero-gradient rounded-[26px] px-5 pt-6 pb-12 sm:px-7 sm:pt-7 sm:pb-14 text-white royal-card-shadow space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-[12px] bg-white/15 border border-white/25 flex items-center justify-center text-white shrink-0">
-                <Utensils className="w-5 h-5" />
-              </div>
-              <div>
-                <h1 className="text-[24px] sm:text-[28px] font-extrabold tracking-[-0.02em] text-white leading-tight">
-                  {t('nutrition.title')}
-                </h1>
-                <p className="text-[13px] text-white/80 mt-0.5">
-                  {t('nutrition.subtitle')}
-                </p>
-              </div>
+    <div className="space-y-4">
+      {/* Shared Compact Date Header */}
+      <header className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h1 className="text-[22px] sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)] truncate">
+            {t('nutrition.title')}
+          </h1>
+          <div className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)] mt-0.5">
+            <button
+              type="button"
+              onClick={() => shiftDate(-1)}
+              className="w-6 h-6 -ml-1 rounded-[6px] hover:bg-[var(--bg-well)] flex items-center justify-center cursor-pointer"
+              aria-label={t('todo.prevDay')}
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsDateModalOpen(true)}
+              className="font-semibold hover:text-[var(--accent-primary)] cursor-pointer"
+            >
+              {selectedDate === todayKey
+                ? `${t('todo.today')} · ${formattedSelectedDate}`
+                : formattedSelectedDate}
+            </button>
+            <button
+              type="button"
+              onClick={() => shiftDate(1)}
+              className="w-6 h-6 rounded-[6px] hover:bg-[var(--bg-well)] flex items-center justify-center cursor-pointer"
+              aria-label={t('todo.nextDay')}
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Button
+            variant="outline"
+            size="sm"
+            isIconOnly
+            onClick={() => setIsDateModalOpen(true)}
+            title={t('nutrition.selectedDate')}
+            aria-label={t('nutrition.selectedDate')}
+          >
+            <Calendar className="w-4 h-4" />
+          </Button>
+        </div>
+      </header>
+
+      {/* ONE Unified Calorie & Macro Summary Card (no duplicate 4-tile grid!) */}
+      <Card className="p-4 sm:p-5 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div
+              className={`text-xs font-semibold ${
+                isOverCals ? 'text-[var(--status-err)]' : 'text-[var(--text-secondary)]'
+              }`}
+            >
+              {isOverCals
+                ? t('nutrition.overTargetBy', { kcal: Math.abs(remCals) })
+                : t('nutrition.remainingForDay')}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-              <label htmlFor="nutrition-diary-date" className="sr-only">
-                {t('nutrition.selectedDate')}
-              </label>
-              <input
-                id="nutrition-diary-date"
-                type="date"
-                aria-label={t('nutrition.selectedDate')}
-                value={selectedDate}
-                onChange={(event) => {
-                  if (/^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) setSelectedDate(event.target.value);
-                }}
-                className="min-h-[40px] px-3 rounded-[12px] bg-white/15 border border-white/25 text-[12px] font-mono tabular-nums text-white focus:outline-none focus:bg-white/25"
-              />
-
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveLogTab('photo');
-                  setIsPhotoPickerOpen(true);
-                }}
-                className="min-h-[40px] px-3.5 rounded-[12px] bg-white text-[#3B0CA3] hover:bg-[#F5F3FF] text-[13px] font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
-              >
-                <Camera className="w-4 h-4" />
-                <span>{t('nutrition.byPhoto')}</span>
-              </button>
+            <div
+              className={`text-3xl font-extrabold tracking-tight tabular-nums leading-none mt-1 ${
+                isOverCals ? 'text-[var(--status-err)]' : 'text-[var(--text-primary)]'
+              }`}
+            >
+              {isOverCals ? `+${Math.abs(remCals)}` : remCals}{' '}
+              <span className="text-sm font-semibold text-[var(--text-secondary)]">
+                {t('nutrition.kcalUnit')}
+              </span>
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-2 border-t border-white/15">
-            <div>
-              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-white/75">
-                <Flame className="w-3.5 h-3.5 text-[#6EE7B7]" />
-                <span>{remCals >= 0 ? t('nutrition.remainingForDay') : t('nutrition.exceeded')}</span>
-              </div>
-              <div className="text-[34px] sm:text-[40px] font-extrabold tracking-tight tabular-nums leading-none mt-1">
-                {remCals >= 0 ? remCals.toLocaleString() : `+${Math.abs(remCals).toLocaleString()}`}{' '}
-                <span className="text-lg font-bold text-white/80">{t('nutrition.kcalUnit')}</span>
-              </div>
-              <div className="text-[12px] text-white/75 mt-1 capitalize">
-                {formattedDate} · {tzLabel}
-              </div>
+          <div className="text-right tabular-nums">
+            <div className="text-xs text-[var(--text-secondary)]">
+              {t('nutrition.consumed')}
             </div>
-
-            <div className="flex items-center gap-5 bg-white/12 border border-white/20 rounded-[14px] px-4 py-2.5 backdrop-blur-xs">
-              <div>
-                <span className="text-[11px] text-white/75 block">{t('nutrition.consumed')}</span>
-                <span className="text-[15px] font-bold text-white font-mono tabular-nums">
-                  {totalCals.toLocaleString()} {t('nutrition.kcalUnit')}
-                </span>
-              </div>
-              <div className="w-px h-7 bg-white/20" />
-              <div>
-                <span className="text-[11px] text-white/75 block">{t('nutrition.target')}</span>
-                <span className="text-[15px] font-semibold text-white/90 font-mono tabular-nums">
-                  {targetCals.toLocaleString()} {t('nutrition.kcalUnit')}
-                </span>
-              </div>
+            <div className="text-sm font-bold text-[var(--text-primary)] mt-0.5">
+              {totalCals} / {targetCals} {t('nutrition.kcalUnit')}
             </div>
           </div>
         </div>
 
-        {/* Floating White 4-Macro Card */}
-        <div className="-mt-7 mx-2 sm:mx-5 bg-white rounded-[22px] border border-[#ECEAF6] royal-float-shadow p-4 grid grid-cols-2 lg:grid-cols-4 gap-3">
-          {macroBars.map((item) => (
-            <div
-              key={item.key}
-              className="p-3 rounded-[14px] bg-[#F8F7FC] border border-[#ECEAF6] space-y-2"
-            >
-              <div className="flex items-center justify-between text-[12px]">
-                <span className="font-semibold text-[#6B7280]">{item.label}</span>
-                <span
-                  className={`font-mono font-bold tabular-nums ${
-                    item.over ? 'text-[#EA580C]' : 'text-[#6D28D9]'
-                  }`}
-                >
-                  {item.pct}%
+        <ProgressBar
+          value={calsBarPct}
+          color={isOverCals ? 'danger' : 'brand'}
+        />
+
+        {/* 3 Clean Macro Bars with 0.1g Precision */}
+        <div className="grid grid-cols-3 gap-3 pt-1">
+          {[
+            {
+              key: 'protein',
+              label: t('nutrition.protein'),
+              current: formatGramOneDecimal(totalProtein),
+              target: formatGramOneDecimal(targetProtein),
+              pct: proteinBarPct,
+              over: false,
+            },
+            {
+              key: 'carbs',
+              label: t('nutrition.carbs'),
+              current: formatGramOneDecimal(totalCarbs),
+              target: formatGramOneDecimal(targetCarbs),
+              pct: carbsBarPct,
+              over: totalCarbs > targetCarbs,
+            },
+            {
+              key: 'fat',
+              label: t('nutrition.fat'),
+              current: formatGramOneDecimal(totalFat),
+              target: formatGramOneDecimal(targetFat),
+              pct: fatBarPct,
+              over: totalFat > targetFat,
+            },
+          ].map((m) => (
+            <div key={m.key} className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[var(--text-secondary)] truncate">
+                  {m.label}
                 </span>
               </div>
-
-              <div className="flex items-baseline justify-between font-mono tabular-nums">
-                <span className="text-[17px] font-bold text-[#1E1B4B]">
-                  {item.current}
-                  <span className="text-[11px] font-normal text-[#6B7280] ml-1">{item.unit}</span>
-                </span>
-                <span className="text-[11px] text-[#94A3B8]">
-                  / {item.target} {item.unit}
+              <div className="text-xs font-bold tabular-nums text-[var(--text-primary)]">
+                {m.current}
+                <span className="font-normal text-[var(--text-muted)]">
+                  /{m.target} {t('nutrition.gramUnit')}
                 </span>
               </div>
-
-              <div className="h-1.5 w-full rounded-full bg-[#ECEAF6] overflow-hidden">
+              <div className="h-1.5 w-full rounded-full bg-[var(--bg-well)] overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-all duration-300 ${
-                    item.over ? 'bg-[#EA580C]' : 'bg-[#6D28D9]'
+                    m.over ? 'bg-[var(--status-warn)]' : 'bg-[var(--accent-primary)]'
                   }`}
-                  style={{ width: `${item.pct}%` }}
+                  style={{ width: `${m.pct}%` }}
                 />
               </div>
             </div>
           ))}
         </div>
+
+        {!hasCustomGoal && (
+          <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+            <span className="text-xs text-[var(--text-muted)]">
+              {t('nutrition.target')}: {targetCals} {t('nutrition.kcalUnit')}
+            </span>
+            <button
+              type="button"
+              onClick={() => navigate('/profile')}
+              className="text-xs font-semibold text-[var(--accent-primary)] hover:underline cursor-pointer"
+            >
+              {t('nutrition.setupGoalLink')} ›
+            </button>
+          </div>
+        )}
+      </Card>
+
+      {/* Primary Action Row: Add Meal + Quick Camera */}
+      <div className="grid grid-cols-[1fr_auto] gap-2.5">
+        <Button
+          variant="primary"
+          size="md"
+          onClick={() => handleOpenAddModal('manual')}
+        >
+          <Plus className="w-4 h-4" />
+          <span>{t('nutrition.addMealSheetTitle')}</span>
+        </Button>
+
+        <Button
+          variant="outline"
+          size="md"
+          onClick={() => {
+            resetAllDraft();
+            setIsPhotoPickerOpen(true);
+          }}
+        >
+          <Camera className="w-4 h-4 text-[var(--accent-primary)]" />
+          <span>{t('nutrition.byPhoto')}</span>
+        </Button>
+      </div>
+
+      {/* Chronological Meals List */}
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-bold text-[var(--text-secondary)]">
+            {t('nutrition.mealsToday')}
+          </h2>
+          {mealsList.length > 0 && (
+            <span className="text-xs font-semibold tabular-nums text-[var(--text-muted)]">
+              {mealsList.length}
+            </span>
+          )}
+        </div>
+
+        {isLoading ? (
+          <div className="space-y-2">
+            {[1, 2].map((i) => (
+              <div
+                key={i}
+                className="h-16 bg-[var(--bg-surface)] rounded-[14px] animate-pulse border border-[var(--border-subtle)]"
+              />
+            ))}
+          </div>
+        ) : mealsList.length === 0 ? (
+          <Card className="p-6 text-center space-y-2.5">
+            <div className="w-10 h-10 rounded-[12px] bg-[var(--bg-well)] border border-[var(--border-subtle)] flex items-center justify-center mx-auto text-[var(--accent-primary)]">
+              <Utensils className="w-5 h-5" />
+            </div>
+            <h3 className="text-sm font-bold text-[var(--text-primary)]">
+              {t('nutrition.noMeals')}
+            </h3>
+            <p className="text-xs text-[var(--text-secondary)] max-w-sm mx-auto leading-relaxed">
+              {t('nutrition.noMealsDesc')}
+            </p>
+          </Card>
+        ) : (
+          <Card className="divide-y divide-[var(--border-subtle)] overflow-visible">
+            {mealsList.map((meal) => {
+              const mealTime = meal.logged_at
+                ? new Date(meal.logged_at).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })
+                : '';
+
+              return (
+                <div
+                  key={meal.id}
+                  className="px-4 py-3 flex items-center justify-between gap-3"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleEditMeal(meal)}
+                    className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer group"
+                  >
+                    {meal.photo_url ? (
+                      <img
+                        src={meal.photo_url}
+                        alt={meal.name}
+                        className="w-11 h-11 rounded-[10px] object-cover border border-[var(--border-subtle)] shrink-0"
+                      />
+                    ) : (
+                      <div className="w-11 h-11 rounded-[10px] bg-[var(--bg-well)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-secondary)] shrink-0">
+                        <Utensils className="w-4 h-4" />
+                      </div>
+                    )}
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                        <span className="font-semibold text-[var(--accent-primary)]">
+                          {t(`nutrition.${meal.meal_type}` as Parameters<typeof t>[0]) ||
+                            meal.meal_type}
+                        </span>
+                        {mealTime && (
+                          <>
+                            <span>·</span>
+                            <span className="tabular-nums">{mealTime}</span>
+                          </>
+                        )}
+                      </div>
+
+                      <div className="text-[14px] font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] transition-colors truncate mt-0.5">
+                        {meal.name}
+                      </div>
+
+                      <div className="text-xs text-[var(--text-secondary)] tabular-nums mt-0.5">
+                        <strong className="text-[var(--text-primary)]">
+                          {meal.calories} {t('nutrition.kcalUnit')}
+                        </strong>
+                        {' · '}
+                        {t('nutrition.protein').slice(0, 1)}{' '}
+                        {formatGramOneDecimal(meal.protein_g)}
+                        {t('nutrition.gramUnit')} ·{' '}
+                        {t('nutrition.carbs').slice(0, 1)}{' '}
+                        {formatGramOneDecimal(meal.carbs_g)}
+                        {t('nutrition.gramUnit')} ·{' '}
+                        {t('nutrition.fat').slice(0, 1)}{' '}
+                        {formatGramOneDecimal(meal.fat_g)}
+                        {t('nutrition.gramUnit')}
+                      </div>
+                    </div>
+                  </button>
+
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenMenuMealId((prev) => (prev === meal.id ? null : meal.id))
+                      }
+                      className="w-10 h-10 rounded-[10px] hover:bg-[var(--bg-well)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                      aria-label={t('nav.more')}
+                    >
+                      <MoreHorizontal className="w-4 h-4" />
+                    </button>
+
+                    {openMenuMealId === meal.id && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-20"
+                          onClick={() => setOpenMenuMealId(null)}
+                        />
+                        <div className="absolute right-0 top-11 z-30 w-48 p-1.5 rounded-[14px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shadow-xl space-y-0.5 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuMealId(null);
+                              handleEditMeal(meal);
+                            }}
+                            className="w-full min-h-[38px] px-2.5 rounded-[10px] hover:bg-[var(--bg-well)] text-[var(--text-primary)] flex items-center gap-2 text-left font-medium cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                            <span>{t('nutrition.editBtn')}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuMealId(null);
+                              saveMealMutation.mutate({
+                                payload: {
+                                  logged_at: buildLoggedAtForSelectedDate(),
+                                  meal_type: meal.meal_type,
+                                  name: meal.name,
+                                  calories: meal.calories,
+                                  protein_g: meal.protein_g,
+                                  carbs_g: meal.carbs_g,
+                                  fat_g: meal.fat_g,
+                                  photo_url: meal.photo_url,
+                                  items: meal.items || [],
+                                },
+                              });
+                            }}
+                            className="w-full min-h-[38px] px-2.5 rounded-[10px] hover:bg-[var(--bg-well)] text-[var(--text-primary)] flex items-center gap-2 text-left font-medium cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                            <span>{t('nutrition.repeatBtn')}</span>
+                          </button>
+
+                          <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuMealId(null);
+                              setMealPendingDelete(meal);
+                            }}
+                            className="w-full min-h-[38px] px-2.5 rounded-[10px] hover:bg-[var(--status-err-bg)] text-[var(--status-err)] flex items-center gap-2 text-left font-semibold cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>{t('common.delete')}</span>
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </Card>
+        )}
       </section>
 
-      {/* 3. Main Two-Column Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-        {/* Left Column: Meals Log + Water Tracker */}
-        <div className="space-y-4">
-          {/* Meals Card */}
-          <Card className="p-4 sm:p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-[#ECEAF6] pb-3">
-              <div className="flex items-center gap-2">
-                <h2 className="text-[16px] font-bold text-[#1E1B4B]">
-                  {t('nutrition.mealsToday')}
-                </h2>
-                <span className="text-[12px] font-mono font-bold tabular-nums text-[#6D28D9] bg-[#F0EFFE] border border-[#DDD6FE] px-2.5 py-0.5 rounded-full">
-                  {mealsList.length}
-                </span>
-              </div>
+      {/* Compact Water Tracker Card */}
+      <Card className="p-4 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-well)] border border-[var(--border-subtle)] text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+              <Droplets className="w-4 h-4" />
             </div>
-
-            {isLoading ? (
-              <div className="space-y-2.5">
-                {[1, 2, 3].map((i) => (
-                  <div
-                    key={i}
-                    className="h-20 bg-[#F8F7FC] rounded-[12px] animate-pulse border border-[#ECEAF6]"
-                  />
-                ))}
-              </div>
-            ) : mealsList.length === 0 ? (
-              <div className="text-center py-8 px-4 border border-dashed border-[#DDD6FE] rounded-[14px] bg-[#F8F7FC] space-y-2.5">
-                <div className="w-10 h-10 rounded-[12px] bg-[#F0EFFE] border border-[#DDD6FE] flex items-center justify-center mx-auto text-[#6D28D9]">
-                  <Utensils className="w-5 h-5" />
-                </div>
-                <h3 className="text-[14px] font-bold text-[#1E1B4B]">{t('nutrition.noMeals')}</h3>
-                <p className="text-[12px] text-[#6B7280] max-w-sm mx-auto leading-relaxed">
-                  {t('nutrition.noMealsDesc')}
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {mealsList.map((meal) => {
-                  const mealTime = meal.logged_at
-                    ? new Date(meal.logged_at).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })
-                    : '';
-                  const isBeingEdited = editingMealId === meal.id;
-
-                  return (
-                    <div
-                      key={meal.id}
-                      className={`p-3.5 rounded-[14px] bg-[#F8F7FC] border transition-colors space-y-3 ${
-                        isBeingEdited ? 'border-[#6D28D9] bg-[#F5F3FF]' : 'border-[#ECEAF6]'
-                      }`}
-                    >
-                      <div className="flex items-start gap-3">
-                        {meal.photo_url ? (
-                          <img
-                            src={meal.photo_url}
-                            alt={meal.name}
-                            className="w-12 h-12 rounded-[12px] object-cover border border-[#ECEAF6] shrink-0"
-                          />
-                        ) : (
-                          <div className="w-12 h-12 rounded-[12px] bg-[#F0EFFE] border border-[#DDD6FE] flex items-center justify-center text-[#6D28D9] shrink-0">
-                            <Utensils className="w-5 h-5" />
-                          </div>
-                        )}
-
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-[11px] font-semibold text-[#6D28D9] bg-[#F0EFFE] border border-[#DDD6FE] px-2 py-0.5 rounded-[6px]">
-                              {t(`nutrition.${meal.meal_type}` as Parameters<typeof t>[0]) || meal.meal_type}
-                            </span>
-                            {mealTime && (
-                              <span className="text-[11px] text-[#6B7280] font-mono tabular-nums">
-                                {mealTime}
-                              </span>
-                            )}
-                          </div>
-
-                          <h4 className="text-[14px] font-bold text-[#1E1B4B] truncate">
-                            {meal.name}
-                          </h4>
-
-                          <div className="flex items-center gap-2 text-[12px] font-mono tabular-nums flex-wrap text-[#6B7280]">
-                            <span className="text-[#1E1B4B] font-bold">
-                              {meal.calories} {t('nutrition.kcalUnit')}
-                            </span>
-                            <span className="text-[#CBD5E1]">·</span>
-                            <span>
-                              {t('nutrition.protein').slice(0, 1)}: {meal.protein_g}
-                              {t('nutrition.gramUnit')}
-                            </span>
-                            <span className="text-[#CBD5E1]">·</span>
-                            <span>
-                              {t('nutrition.carbs').slice(0, 1)}: {meal.carbs_g}
-                              {t('nutrition.gramUnit')}
-                            </span>
-                            <span className="text-[#CBD5E1]">·</span>
-                            <span>
-                              {t('nutrition.fat').slice(0, 1)}: {meal.fat_g}
-                              {t('nutrition.gramUnit')}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 pt-2 border-t border-[#ECEAF6] flex-wrap">
-                        <button
-                          type="button"
-                          onClick={() => handleEditMeal(meal)}
-                          className="min-h-[38px] px-3 rounded-[10px] bg-white hover:bg-[#F0EFFE] border border-[#ECEAF6] text-[12px] font-semibold text-[#1E1B4B] flex items-center gap-1.5 transition-colors cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5 text-[#6B7280]" />
-                          <span>{t('nutrition.editBtn')}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            saveMealMutation.mutate({
-                              logged_at: selectedLoggedAt(),
-                              meal_type: meal.meal_type,
-                              name: meal.name,
-                              calories: meal.calories,
-                              protein_g: meal.protein_g,
-                              carbs_g: meal.carbs_g,
-                              fat_g: meal.fat_g,
-                              photo_url: meal.photo_url,
-                              items: meal.items || [],
-                            })
-                          }
-                          disabled={saveMealMutation.isPending}
-                          className="min-h-[38px] px-3 rounded-[10px] bg-white hover:bg-[#F0EFFE] border border-[#ECEAF6] text-[12px] font-semibold text-[#1E1B4B] flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                        >
-                          <Copy className="w-3.5 h-3.5 text-[#6D28D9]" />
-                          <span>{t('nutrition.repeatBtn')}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (editingMealId === meal.id) {
-                              resetDraft();
-                            }
-                            deleteMealMutation.mutate(meal.id);
-                          }}
-                          disabled={deleteMealMutation.isPending}
-                          className="min-h-[38px] min-w-[38px] px-3 ml-auto rounded-[10px] bg-white hover:bg-[#FEF2F2] border border-[#ECEAF6] hover:border-[#FECACA] text-[12px] font-medium text-[#6B7280] hover:text-[#EF4444] flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                          title={t('common.delete')}
-                          aria-label={t('common.delete')}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </Card>
-
-          {/* Water Card */}
-          <Card className="p-4 sm:p-5 space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-[12px] bg-[#ECFEFF] border border-[#A5F3FC] text-[#0891B2] flex items-center justify-center shrink-0">
-                  <Droplets className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-[15px] font-bold text-[#1E1B4B]">
-                    {t('nutrition.waterTitle')}
-                  </h3>
-                  <p className="text-[12px] text-[#6B7280]">
-                    {t('nutrition.waterServings', {
-                      glasses: waterGlasses,
-                      target: targetWaterMl,
-                    })}
-                  </p>
-                </div>
-              </div>
-
-              <div className="text-right font-mono tabular-nums">
-                <span className="text-[16px] font-bold text-[#1E1B4B]">
-                  {waterMl}
-                </span>
-                <span className="text-[12px] text-[#6B7280] ml-1">
-                  / {targetWaterMl} {t('nutrition.mlUnit')}
-                </span>
-                <div className="text-[11px] font-bold text-[#0891B2]">
-                  {waterPct}%
-                </div>
-              </div>
-            </div>
-
-            <div className="h-2 w-full rounded-full bg-[#ECFEFF] overflow-hidden">
-              <div
-                className="h-full rounded-full bg-[#0891B2] transition-all duration-300"
-                style={{ width: `${waterPct}%` }}
-              />
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => addWater(250)}
-                className="min-h-[42px] px-3 rounded-[12px] bg-[#ECFEFF] hover:bg-[#CFFAFE] border border-[#A5F3FC] text-[#0891B2] text-[13px] font-bold transition-colors cursor-pointer"
-              >
-                {t('nutrition.waterAdd250')}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => addWater(-250)}
-                disabled={waterMl <= 0}
-                className="min-h-[42px] px-3 rounded-[12px] bg-[#F8F7FC] hover:bg-[#F0EFFE] border border-[#ECEAF6] text-[#1E1B4B] text-[13px] font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                {t('nutrition.waterSub250')}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setWaterMl(0);
-                  localStorage.setItem(waterStorageKey, '0');
-                }}
-                disabled={waterMl <= 0}
-                className="min-h-[42px] px-3 rounded-[12px] bg-[#F8F7FC] hover:bg-[#F0EFFE] border border-[#ECEAF6] text-[#6B7280] hover:text-[#1E1B4B] text-[13px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>{t('nutrition.waterReset')}</span>
-              </button>
-            </div>
-          </Card>
-        </div>
-
-        {/* Right Column: Inline Add Food + Review Draft */}
-        <div className="space-y-4">
-          {/* Add Food Card */}
-          <Card className="p-4 sm:p-5 space-y-4">
-            <div className="space-y-1">
-              <h2 className="text-[16px] font-bold text-[#1E1B4B]">
-                {t('nutrition.addFoodTitle')}
-              </h2>
-              <p className="text-[12px] text-[#6B7280]">
-                {t('nutrition.addFoodSubtitle')}
+            <div>
+              <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                {t('nutrition.waterTitle')}
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)] tabular-nums">
+                {waterMl} / {targetWaterMl} {t('nutrition.mlUnit')} ({waterPct}%)
               </p>
             </div>
+          </div>
 
-            {/* Method Selector: Photo | Text | Manual */}
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => setActiveLogTab('photo')}
-                className={`min-h-[42px] px-3 rounded-[12px] text-[13px] font-semibold border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                  activeLogTab === 'photo'
-                    ? 'bg-[#6D28D9] text-white border-[#6D28D9]'
-                    : 'bg-[#F8F7FC] text-[#6B7280] border-[#ECEAF6] hover:text-[#1E1B4B]'
-                }`}
-              >
-                <Camera className="w-4 h-4 shrink-0" />
-                <span>{t('nutrition.byPhoto')}</span>
-              </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() => updateWater(waterMl + 250)}
+            >
+              {t('nutrition.waterAdd250')}
+            </Button>
+            {waterMl > 0 && (
+              <>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => updateWater(waterMl - 250)}
+                >
+                  {t('nutrition.waterSub250')}
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setIsWaterResetConfirmOpen(true)}
+                  className="w-8 h-8 rounded-[8px] hover:bg-[var(--bg-well)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                  title={t('nutrition.waterReset')}
+                  aria-label={t('nutrition.waterReset')}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+          </div>
+        </div>
 
-              <button
-                type="button"
-                onClick={() => setActiveLogTab('text')}
-                className={`min-h-[42px] px-3 rounded-[12px] text-[13px] font-semibold border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                  activeLogTab === 'text'
-                    ? 'bg-[#6D28D9] text-white border-[#6D28D9]'
-                    : 'bg-[#F8F7FC] text-[#6B7280] border-[#ECEAF6] hover:text-[#1E1B4B]'
-                }`}
-              >
-                <FileText className="w-4 h-4 shrink-0" />
-                <span>{t('nutrition.byText')}</span>
-              </button>
+        <ProgressBar value={waterPct} color="success" />
+      </Card>
 
-              <button
-                type="button"
-                onClick={() => setActiveLogTab('manual')}
-                className={`min-h-[42px] px-3 rounded-[12px] text-[13px] font-semibold border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                  activeLogTab === 'manual'
-                    ? 'bg-[#6D28D9] text-white border-[#6D28D9]'
-                    : 'bg-[#F8F7FC] text-[#6B7280] border-[#ECEAF6] hover:text-[#1E1B4B]'
-                }`}
-              >
-                <Pencil className="w-4 h-4 shrink-0" />
-                <span>{t('nutrition.byManual')}</span>
-              </button>
+      {/* Unified Add / Edit Meal Modal */}
+      <Modal
+        isOpen={isLogModalOpen}
+        onClose={() => setIsLogModalOpen(false)}
+        size="lg"
+        title={
+          editingMealId
+            ? t('nutrition.editMealSheetTitle')
+            : t('nutrition.addMealSheetTitle')
+        }
+        subtitle={formattedSelectedDate}
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="md"
+              onClick={() => setIsLogModalOpen(false)}
+              disabled={saveMealMutation.isPending}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
+              onClick={handleSaveMeal}
+              isLoading={saveMealMutation.isPending}
+              disabled={!hasDraftValues}
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>{editingMealId ? t('common.save') : t('nutrition.confirmBtn')}</span>
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          {/* Method Tabs */}
+          {!editingMealId && (
+            <Tabs
+              selectedKey={activeLogTab}
+              onSelectionChange={(k) =>
+                setActiveLogTab(k as 'photo' | 'text' | 'manual')
+              }
+              items={[
+                { key: 'photo', label: t('nutrition.byPhoto') },
+                { key: 'text', label: t('nutrition.byText') },
+                { key: 'manual', label: t('nutrition.byManual') },
+              ]}
+            />
+          )}
+
+          {/* Meal Type Selector */}
+          <div className="grid grid-cols-4 gap-1.5">
+            {(['breakfast', 'lunch', 'dinner', 'snack'] as const).map((type) => {
+              const isSelected = selectedMealType === type;
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => setSelectedMealType(type)}
+                  className={`min-h-[40px] px-2 rounded-[10px] text-xs font-semibold border transition-colors cursor-pointer truncate ${
+                    isSelected
+                      ? 'bg-[var(--accent-muted)] text-[var(--accent-primary)] border-[var(--accent-primary)]/40'
+                      : 'bg-[var(--bg-well)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {t(`nutrition.${type}`)}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Photo Tab */}
+          {activeLogTab === 'photo' && !editingMealId && (
+            <div className="space-y-3">
+              {selectedImage ? (
+                <div className="rounded-[12px] overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-well)]">
+                  <img
+                    src={selectedImage}
+                    alt={t('nutrition.mealName')}
+                    className="w-full h-40 object-cover"
+                  />
+                  <div className="p-2.5 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => setIsPhotoPickerOpen(true)}
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>{t('nutrition.changePhoto')}</span>
+                    </Button>
+
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      disabled={analyzeMutation.isPending}
+                      onClick={() => {
+                        clearDraftFieldsBeforeAI();
+                        analyzeMutation.mutate({
+                          image_base64: selectedImage,
+                          notes: scanNotes,
+                          language,
+                        });
+                      }}
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${
+                          analyzeMutation.isPending ? 'animate-spin' : ''
+                        }`}
+                      />
+                      <span>{t('nutrition.recalculate')}</span>
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setIsPhotoPickerOpen(true)}
+                  className="w-full min-h-[116px] border border-dashed border-[var(--border-strong)] hover:border-[var(--accent-primary)] rounded-[12px] p-4 text-center cursor-pointer bg-[var(--bg-well)] transition-colors flex flex-col items-center justify-center gap-1.5"
+                >
+                  <Upload className="w-5 h-5 text-[var(--accent-primary)]" />
+                  <span className="text-xs font-bold text-[var(--text-primary)]">
+                    {t('nutrition.photoUploadHint')}
+                  </span>
+                  <span className="text-[11px] text-[var(--text-secondary)]">
+                    {t('nutrition.photoHintShort')}
+                  </span>
+                </button>
+              )}
+
+              <Input
+                label={t('nutrition.notesLabel')}
+                placeholder={t('nutrition.notesPlaceholder')}
+                value={scanNotes}
+                onChange={(e) => setScanNotes(e.target.value)}
+              />
+
+              {analyzeMutation.isPending && (
+                <div className="p-3 rounded-[10px] bg-[var(--accent-muted)] border border-[var(--accent-primary)]/30 flex items-center gap-2 text-xs font-medium text-[var(--accent-primary)]">
+                  <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+                  <span>{t('nutrition.analyzing')}</span>
+                </div>
+              )}
+
+              {analyzeMutation.isError && (
+                <div className="p-3 rounded-[10px] bg-[var(--status-err-bg)] border border-[var(--status-err)]/30 text-xs text-[var(--status-err)] flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{t('nutrition.analyzePhotoError')}</span>
+                  </span>
+                  {selectedImage && (
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        clearDraftFieldsBeforeAI();
+                        analyzeMutation.mutate({
+                          image_base64: selectedImage,
+                          notes: scanNotes,
+                          language,
+                        });
+                      }}
+                    >
+                      {t('common.retry')}
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
+          )}
 
-            {/* Meal Type Selector */}
-            <div className="space-y-1.5">
-              <label className="block text-[12px] font-semibold text-[#6B7280]">
-                {t('nutrition.mealType')}
-              </label>
-              <div className="grid grid-cols-4 gap-2">
-                {(['breakfast', 'lunch', 'dinner', 'snack'] as const).map((type) => (
+          {/* Text AI Tab */}
+          {activeLogTab === 'text' && !editingMealId && (
+            <div className="space-y-3">
+              <Textarea
+                rows={3}
+                placeholder={t('nutrition.textPlaceholder')}
+                value={textDescription}
+                onChange={(e) => setTextDescription(e.target.value)}
+              />
+
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
+                {foodPresets.map((chip, idx) => (
                   <button
-                    key={type}
+                    key={idx}
                     type="button"
-                    onClick={() => setSelectedMealType(type)}
-                    className={`min-h-[40px] px-2 rounded-[10px] text-[12px] font-semibold border transition-colors cursor-pointer truncate ${
-                      selectedMealType === type
-                        ? 'bg-[#F0EFFE] text-[#6D28D9] border-[#DDD6FE]'
-                        : 'bg-[#F8F7FC] text-[#6B7280] border-[#ECEAF6] hover:text-[#1E1B4B]'
-                    }`}
+                    onClick={() => {
+                      setTextDescription(chip.val);
+                      clearDraftFieldsBeforeAI();
+                      analyzeTextMutation.mutate({
+                        description: chip.val,
+                        language,
+                      });
+                    }}
+                    className="h-8 px-2.5 rounded-full text-xs font-medium bg-[var(--bg-well)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                   >
-                    {t(`nutrition.${type}`)}
+                    {chip.label}
                   </button>
                 ))}
               </div>
-            </div>
 
-            {/* Mode 1: Photo */}
-            {activeLogTab === 'photo' && (
-              <div className="space-y-3">
-                {selectedImage ? (
-                  <div className="relative rounded-[14px] overflow-hidden border border-[#ECEAF6] bg-[#F8F7FC]">
-                    <img
-                      src={selectedImage}
-                      alt={t('nutrition.mealName')}
-                      className="w-full h-44 object-cover"
-                    />
-                    <div className="p-2.5 bg-white border-t border-[#ECEAF6] flex items-center justify-between gap-2 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => setIsPhotoPickerOpen(true)}
-                        className="min-h-[40px] px-3 rounded-[10px] bg-[#F8F7FC] hover:bg-[#F0EFFE] border border-[#ECEAF6] text-[12px] font-semibold text-[#1E1B4B] flex items-center gap-1.5 transition-colors cursor-pointer"
-                      >
-                        <Camera className="w-4 h-4 text-[#6D28D9]" />
-                        <span>{t('nutrition.changePhoto')}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          analyzeMutation.mutate({
-                            image_base64: selectedImage,
-                            notes: scanNotes,
-                            language,
-                          })
-                        }
-                        disabled={analyzeMutation.isPending}
-                        className="min-h-[40px] px-3 rounded-[10px] bg-[#F0EFFE] hover:bg-[#DDD6FE] border border-[#DDD6FE] text-[12px] font-bold text-[#6D28D9] flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 ${analyzeMutation.isPending ? 'animate-spin' : ''}`}
-                        />
-                        <span>{t('nutrition.recalculate')}</span>
-                      </button>
-                    </div>
-                  </div>
+              <Button
+                variant="secondary"
+                size="md"
+                className="w-full"
+                disabled={!textDescription.trim() || analyzeTextMutation.isPending}
+                onClick={() => {
+                  clearDraftFieldsBeforeAI();
+                  analyzeTextMutation.mutate({
+                    description: textDescription.trim(),
+                    language,
+                  });
+                }}
+              >
+                {analyzeTextMutation.isPending ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>{t('nutrition.analyzingText')}</span>
+                  </>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => setIsPhotoPickerOpen(true)}
-                    className="w-full min-h-[132px] border border-dashed border-[#C4B5FD] hover:border-[#6D28D9] rounded-[14px] p-5 text-center cursor-pointer bg-[#F8F7FC] transition-colors flex flex-col items-center justify-center gap-2"
-                  >
-                    <div className="w-10 h-10 rounded-[12px] bg-[#F0EFFE] border border-[#DDD6FE] flex items-center justify-center text-[#6D28D9]">
-                      <Upload className="w-5 h-5" />
-                    </div>
-                    <span className="text-[13px] font-semibold text-[#1E1B4B]">
-                      {t('nutrition.photoUploadHint')}
-                    </span>
-                    <span className="text-[12px] text-[#6B7280] max-w-xs">
-                      {t('nutrition.photoHintShort')}
-                    </span>
-                  </button>
+                  <>
+                    <Sparkles className="w-4 h-4 text-[var(--accent-primary)]" />
+                    <span>{t('nutrition.estimateBtn')}</span>
+                  </>
                 )}
+              </Button>
 
-                <Input
-                  label={t('nutrition.notesLabel')}
-                  placeholder={t('nutrition.notesPlaceholder')}
-                  value={scanNotes}
-                  onChange={(e) => setScanNotes(e.target.value)}
-                />
-
-                {analyzeMutation.isPending && (
-                  <div className="p-3 rounded-[12px] bg-[#F0EFFE] border border-[#DDD6FE] flex items-center gap-2.5 text-[13px] font-medium text-[#6D28D9]">
-                    <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
-                    <span>{t('nutrition.analyzing')}</span>
-                  </div>
-                )}
-
-                {analyzeMutation.isError && (
-                  <div className="p-3 rounded-[12px] bg-[#FFFBEB] border border-[#FDE68A] text-[12px] text-[#B45309] flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
-                    <span>{t('nutrition.analyzePhotoError')}</span>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Mode 2: Text */}
-            {activeLogTab === 'text' && (
-              <div className="space-y-3">
-                <Textarea
-                  rows={3}
-                  placeholder={t('nutrition.textPlaceholder')}
-                  value={textDescription}
-                  onChange={(e) => setTextDescription(e.target.value)}
-                />
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] text-[#6B7280]">
-                    <span>{t('nutrition.quickPresets')}</span>
-                    <span>{t('nutrition.quickInsert')}</span>
-                  </div>
-                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                    {foodPresets.map((chip, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => {
-                          setEditingMealId(null);
-                          setTextDescription(chip.val);
-                          analyzeTextMutation.mutate({
-                            description: chip.val,
-                            language,
-                          });
-                        }}
-                        className="min-h-[40px] px-3 rounded-[10px] text-[12px] font-medium bg-[#F8F7FC] hover:bg-[#F0EFFE] text-[#1E1B4B] border border-[#ECEAF6] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                      >
-                        {chip.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <Button
-                  variant="primary"
-                  size="md"
-                  className="w-full font-semibold"
-                  disabled={!textDescription.trim() || analyzeTextMutation.isPending}
-                  onClick={() => {
-                    setEditingMealId(null);
-                    analyzeTextMutation.mutate({
-                      description: textDescription.trim(),
-                      language,
-                    });
-                  }}
-                >
-                  {analyzeTextMutation.isPending ? (
-                    <>
-                      <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
-                      <span>{t('nutrition.analyzingText')}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-4 h-4 mr-2" />
-                      <span>{t('nutrition.estimateBtn')}</span>
-                    </>
-                  )}
-                </Button>
-
-                {analyzeTextMutation.isError && (
-                  <div className="p-3 rounded-[12px] bg-[#FFFBEB] border border-[#FDE68A] text-[12px] text-[#B45309] flex items-center gap-2">
+              {analyzeTextMutation.isError && (
+                <div className="p-3 rounded-[10px] bg-[var(--status-err-bg)] border border-[var(--status-err)]/30 text-xs text-[var(--status-err)] flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5">
                     <AlertTriangle className="w-4 h-4 shrink-0" />
                     <span>{t('nutrition.analyzeTextError')}</span>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Mode 3: Manual hint */}
-            {activeLogTab === 'manual' && (
-              <div className="p-3 rounded-[12px] bg-[#F8F7FC] border border-[#ECEAF6] text-[12px] text-[#6B7280] leading-relaxed">
-                {t('nutrition.draftSubtitle')}
-              </div>
-            )}
-          </Card>
-
-          {/* Draft Review Card */}
-          <Card className="p-4 sm:p-5 space-y-4">
-            <div className="flex items-start justify-between gap-3 border-b border-[#ECEAF6] pb-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-[15px] font-bold text-[#1E1B4B]">
-                    {editingMealId ? t('nutrition.editDraftTitle') : t('nutrition.draftTitle')}
-                  </h2>
-                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-[8px] bg-[#F0EFFE] border border-[#DDD6FE] text-[#6D28D9]">
-                    {editingMealId ? t('nutrition.editBtn') : t('nutrition.draftBadge')}
                   </span>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    onClick={() => {
+                      clearDraftFieldsBeforeAI();
+                      analyzeTextMutation.mutate({
+                        description: textDescription.trim(),
+                        language,
+                      });
+                    }}
+                  >
+                    {t('common.retry')}
+                  </Button>
                 </div>
-                <p className="text-[12px] text-[#6B7280] mt-0.5">
-                  {hasDraftValues ? t('nutrition.draftSubtitle') : t('nutrition.draftEmptyHint')}
-                </p>
-              </div>
+              )}
+            </div>
+          )}
+
+          {/* Editable Nutrition Fields (Always shown so user can verify/override AI or type manually) */}
+          <div className="pt-2 border-t border-[var(--border-subtle)] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[var(--text-secondary)]">
+                {editingMealId ? t('nutrition.editDraftTitle') : t('nutrition.draftTitle')}
+              </span>
+              {isAiDraftEstimate && (
+                <Badge variant="brand" size="sm">
+                  <Sparkles className="w-3 h-3" />
+                  <span>{t('nutrition.aiEstimateBadge')}</span>
+                </Badge>
+              )}
             </div>
 
-            <div className="space-y-3">
+            <Input
+              label={t('nutrition.mealName')}
+              placeholder={t('nutrition.mealPlaceholder')}
+              value={editMealName}
+              onChange={(e) => setEditMealName(e.target.value)}
+            />
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               <Input
-                label={t('nutrition.mealName')}
-                placeholder={t('nutrition.mealPlaceholder')}
-                value={editMealName}
-                onChange={(e) => setEditMealName(e.target.value)}
+                label={`${t('nutrition.calories')} (${t('nutrition.kcalUnit')})`}
+                type="text"
+                inputMode="numeric"
+                placeholder="0"
+                value={editCalories}
+                onChange={(e) =>
+                  setEditCalories(e.target.value.replace(/[^0-9]/g, ''))
+                }
               />
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <Input
-                  label={`${t('nutrition.calories')} (${t('nutrition.kcalUnit')})`}
-                  type="number"
-                  min={0}
-                  placeholder="0"
-                  value={editCalories}
-                  onChange={(e) => setEditCalories(e.target.value)}
-                  className="font-mono tabular-nums"
-                />
+              <Input
+                label={`${t('nutrition.protein')} (${t('nutrition.gramUnit')})`}
+                type="text"
+                inputMode="decimal"
+                placeholder="0"
+                value={editProtein}
+                onChange={(e) =>
+                  setEditProtein(e.target.value.replace(/[^0-9.,]/g, ''))
+                }
+              />
 
-                <Input
-                  label={`${t('nutrition.protein')} (${t('nutrition.gramUnit')})`}
-                  type="number"
-                  min={0}
-                  step="0.1"
-                  placeholder="0"
-                  value={editProtein}
-                  onChange={(e) => setEditProtein(e.target.value)}
-                  className="font-mono tabular-nums"
-                />
+              <Input
+                label={`${t('nutrition.carbs')} (${t('nutrition.gramUnit')})`}
+                type="text"
+                inputMode="decimal"
+                placeholder="0"
+                value={editCarbs}
+                onChange={(e) =>
+                  setEditCarbs(e.target.value.replace(/[^0-9.,]/g, ''))
+                }
+              />
 
-                <Input
-                  label={`${t('nutrition.carbs')} (${t('nutrition.gramUnit')})`}
-                  type="number"
-                  min={0}
-                  step="0.1"
-                  placeholder="0"
-                  value={editCarbs}
-                  onChange={(e) => setEditCarbs(e.target.value)}
-                  className="font-mono tabular-nums"
-                />
-
-                <Input
-                  label={`${t('nutrition.fat')} (${t('nutrition.gramUnit')})`}
-                  type="number"
-                  min={0}
-                  step="0.1"
-                  placeholder="0"
-                  value={editFat}
-                  onChange={(e) => setEditFat(e.target.value)}
-                  className="font-mono tabular-nums"
-                />
-              </div>
-
-              {/* Detected Items */}
-              {draftItems.length > 0 && (
-                <div className="p-3 rounded-[12px] bg-[#F8F7FC] border border-[#ECEAF6] space-y-2">
-                  <div className="text-[12px] font-semibold text-[#6B7280]">
-                    {t('nutrition.detectedItems')}
-                  </div>
-                  <div className="space-y-1.5">
-                    {draftItems.map((item, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-center justify-between gap-2 text-[12px] py-1 border-b border-[#ECEAF6] last:border-b-0"
-                      >
-                        <div className="min-w-0 truncate">
-                          <span className="text-[#1E1B4B] font-semibold">{item.name}</span>
-                          {item.portion && (
-                            <span className="text-[#6B7280] ml-1.5">({item.portion})</span>
-                          )}
-                        </div>
-                        <span className="font-mono tabular-nums text-[#6B7280] shrink-0">
-                          {item.calories} {t('nutrition.kcalUnit')}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* AI Advice */}
-              {activeResult?.advice && (
-                <div className="p-3 rounded-[12px] bg-[#F5F3FF] border border-[#DDD6FE] flex items-start gap-2.5 text-[12px] text-[#4C1D95] leading-relaxed">
-                  <Sparkles className="w-4 h-4 text-[#6D28D9] shrink-0 mt-0.5" />
-                  <div>
-                    <span className="text-[#1E1B4B] font-bold block mb-0.5">
-                      {t('nutrition.aiAdvice')}
-                    </span>
-                    {activeResult.advice}
-                  </div>
-                </div>
-              )}
-
-              {saveMealMutation.isError && (
-                <div className="p-3 rounded-[12px] bg-[#FEF2F2] border border-[#FECACA] text-[12px] text-[#DC2626] flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>{t('nutrition.saveError')}</span>
-                </div>
-              )}
-
-              <div className="flex items-center gap-2.5 pt-1">
-                <Button
-                  variant="outline"
-                  size="md"
-                  onClick={resetDraft}
-                  disabled={saveMealMutation.isPending}
-                >
-                  {t('common.cancel')}
-                </Button>
-
-                <Button
-                  variant="primary"
-                  size="md"
-                  onClick={handleSaveMeal}
-                  disabled={!hasDraftValues || saveMealMutation.isPending || deleteMealMutation.isPending}
-                  className="flex-1 font-semibold gap-1.5"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>{editingMealId ? t('common.save') : t('nutrition.confirmBtn')}</span>
-                </Button>
-              </div>
+              <Input
+                label={`${t('nutrition.fat')} (${t('nutrition.gramUnit')})`}
+                type="text"
+                inputMode="decimal"
+                placeholder="0"
+                value={editFat}
+                onChange={(e) =>
+                  setEditFat(e.target.value.replace(/[^0-9.,]/g, ''))
+                }
+              />
             </div>
-          </Card>
+
+            {draftItems.length > 0 && (
+              <div className="p-3 rounded-[10px] bg-[var(--bg-well)] border border-[var(--border-subtle)] space-y-1.5">
+                <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                  {t('nutrition.detectedItems')}
+                </div>
+                {draftItems.map((item, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between gap-2 text-xs py-1 border-b border-[var(--border-subtle)] last:border-b-0"
+                  >
+                    <span className="text-[var(--text-primary)] truncate">
+                      {item.name}
+                      {item.portion ? ` (${item.portion})` : ''}
+                    </span>
+                    <span className="tabular-nums text-[var(--text-secondary)] shrink-0">
+                      {item.calories} {t('nutrition.kcalUnit')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {activeResult?.advice && (
+              <div className="p-3 rounded-[10px] bg-[var(--bg-well)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] leading-relaxed">
+                <strong className="text-[var(--text-primary)] mr-1">
+                  {t('nutrition.aiAdvice')}:
+                </strong>
+                {activeResult.advice}
+              </div>
+            )}
+
+            {saveMealMutation.isError && (
+              <div className="p-3 rounded-[10px] bg-[var(--status-err-bg)] border border-[var(--status-err)]/30 text-xs text-[var(--status-err)] flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{t('nutrition.saveError')}</span>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      </Modal>
+
+      {/* Date Picker Modal */}
+      <Modal
+        isOpen={isDateModalOpen}
+        onClose={() => setIsDateModalOpen(false)}
+        size="sm"
+        title={t('nutrition.selectedDate')}
+        footer={
+          <Button
+            variant="primary"
+            size="md"
+            className="w-full"
+            onClick={() => setIsDateModalOpen(false)}
+          >
+            {t('summary.done')}
+          </Button>
+        }
+      >
+        <div className="space-y-3">
+          <input
+            type="date"
+            value={selectedDate}
+            onChange={(e) => {
+              if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) {
+                setSelectedDate(e.target.value);
+              }
+            }}
+            className="w-full h-11 rounded-[10px] bg-[var(--bg-well)] border border-[var(--border-subtle)] px-3 text-sm font-semibold tabular-nums text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
+          />
+          {selectedDate !== todayKey && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full"
+              onClick={() => {
+                setSelectedDate(todayKey);
+                setIsDateModalOpen(false);
+              }}
+            >
+              {t('todo.today')}
+            </Button>
+          )}
+        </div>
+      </Modal>
+
+      {/* Water Reset Confirmation Modal */}
+      <Modal
+        isOpen={isWaterResetConfirmOpen}
+        onClose={() => setIsWaterResetConfirmOpen(false)}
+        size="sm"
+        title={t('nutrition.waterResetConfirmTitle')}
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="md"
+              onClick={() => setIsWaterResetConfirmOpen(false)}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              size="md"
+              onClick={() => {
+                updateWater(0);
+                setIsWaterResetConfirmOpen(false);
+              }}
+            >
+              {t('nutrition.waterReset')}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+          {t('nutrition.waterResetConfirmDesc')}
+        </p>
+      </Modal>
+
+      {/* Delete Meal Confirmation Modal */}
+      <Modal
+        isOpen={Boolean(mealPendingDelete)}
+        onClose={() => setMealPendingDelete(null)}
+        size="sm"
+        title={t('common.delete')}
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="md"
+              onClick={() => setMealPendingDelete(null)}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              size="md"
+              isLoading={deleteMealMutation.isPending}
+              onClick={() => {
+                if (mealPendingDelete) {
+                  deleteMealMutation.mutate(mealPendingDelete.id);
+                }
+              }}
+            >
+              {t('common.delete')}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+          {mealPendingDelete ? mealPendingDelete.name : t('common.deleteConfirm')}
+        </p>
+      </Modal>
 
       {/* Smart Low-Memory Photo Picker Modal */}
       <SmartPhotoPickerModal

@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/neverpaidhealth/backend/pkg/jwtauth"
 	"github.com/neverpaidhealth/backend/pkg/logx"
 	"github.com/neverpaidhealth/backend/pkg/pgxutil"
@@ -47,9 +48,18 @@ func main() {
 	authGoogleCmd := command.NewAuthenticateGoogleHandler(googleVerifier, userRepo, tokenSvc, clock)
 	devLoginCmd := command.NewDevLoginHandler(userRepo, tokenSvc, clock, devMode)
 	updateUnitCmd := command.NewUpdateUnitPreferenceHandler(userRepo, clock)
+	updateProfileCmd := command.NewUpdateProfileHandler(userRepo, clock)
+	refreshCmd := command.NewRefreshSessionHandler(userRepo, tokenSvc, func(token string) (uuid.UUID, error) {
+		claims, err := tokenSvc.VerifyAccessToken(token)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		return claims.UserID, nil
+	})
 	getProfileQuery := query.NewGetProfileHandler(userRepo)
 
-	handler := transport.NewHandler(authGoogleCmd, devLoginCmd, updateUnitCmd, getProfileQuery)
+	handler := transport.NewHandler(authGoogleCmd, devLoginCmd, updateUnitCmd, getProfileQuery).
+		WithProfileAndRefresh(updateProfileCmd, refreshCmd)
 
 	srv := &http.Server{
 		Addr:         ":" + port,

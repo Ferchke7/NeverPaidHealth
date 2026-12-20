@@ -14,6 +14,7 @@ export interface ExerciseDraft {
   name?: string;
   measurement_type?: string;
   measurementType?: string;
+  equipment?: string;
   target_sets?: number;
   targetSets?: number;
   target_reps?: number;
@@ -24,7 +25,7 @@ export interface ExerciseDraft {
   targetRepsMax?: number;
   target_weight_kg?: number;
   targetWeightKg?: number;
-  sets?: ActiveSet[];
+  sets?: number | ActiveSet[];
 }
 
 export interface WorkoutDraft {
@@ -60,31 +61,45 @@ export function useStartWorkout() {
         ex.exercise_id && ex.exercise_id !== '00000000-0000-0000-0000-000000000000'
           ? ex.exercise_id
           : ex.exerciseId || ex.id || generateUUID();
-      const setsCount = Math.max(1, ex.target_sets || ex.targetSets || (ex.sets ? ex.sets.length : 3));
+      const mType = ex.measurement_type || ex.measurementType || 'weight_reps';
+      const existingSets = Array.isArray(ex.sets) ? ex.sets : undefined;
+      const numericSets = typeof ex.sets === 'number' && ex.sets > 0 ? ex.sets : undefined;
+      const setsCount = Math.max(
+        1,
+        ex.target_sets || ex.targetSets || numericSets || (existingSets ? existingSets.length : 3)
+      );
       const defaultReps = ex.target_reps || ex.targetReps || ex.target_reps_min || ex.targetRepsMin || 10;
       const defaultWeight = ex.target_weight_kg || ex.targetWeightKg || 0;
 
-      const sets: ActiveSet[] = ex.sets && ex.sets.length > 0
-        ? ex.sets.map((s, i) => ({
-            ...s,
-            id: generateUUID(),
-            setNumber: i + 1,
-            completed: false, // New session starts with sets uncompleted
-          }))
-        : Array.from({ length: setsCount }, (_, i) => ({
-            id: generateUUID(),
-            setNumber: i + 1,
-            setType: 'normal',
-            weightKg: defaultWeight,
-            reps: defaultReps,
-            completed: false,
-          }));
+      const sets: ActiveSet[] =
+        existingSets && existingSets.length > 0
+          ? existingSets.map((s, i) => ({
+              ...s,
+              id: generateUUID(),
+              setNumber: i + 1,
+              weightTouched: s.weightKg > 0 || mType === 'distance_duration',
+              repsTouched: false,
+              completed: false,
+            }))
+          : Array.from({ length: setsCount }, (_, i) => ({
+              id: generateUUID(),
+              setNumber: i + 1,
+              setType: 'normal',
+              weightKg: mType === 'duration' || mType === 'distance_duration' ? 0 : defaultWeight,
+              reps: mType === 'duration' || mType === 'distance_duration' ? 0 : defaultReps,
+              durationSeconds: mType === 'duration' ? 60 : undefined,
+              distanceKm: mType === 'distance_duration' ? 0 : undefined,
+              weightTouched: defaultWeight > 0,
+              repsTouched: false,
+              completed: false,
+            }));
 
       return {
         instanceId: generateUUID(),
         exerciseId,
         exerciseName: ex.exercise_name || ex.exerciseName || ex.name || `Exercise ${idx + 1}`,
-        measurementType: ex.measurement_type || ex.measurementType || 'weight_reps',
+        measurementType: mType,
+        equipment: ex.equipment,
         targetRepsMin: ex.target_reps_min || ex.targetRepsMin || ex.target_reps || ex.targetReps,
         targetRepsMax: ex.target_reps_max || ex.targetRepsMax || ex.target_reps || ex.targetReps,
         sets,

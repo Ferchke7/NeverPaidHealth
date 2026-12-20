@@ -2,7 +2,11 @@ import React, { useState } from 'react';
 import { Play, BookmarkPlus, Check, Clock, Zap, Dumbbell } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../shared/api/client.ts';
+import { Button } from '../../../shared/ui/button.tsx';
+import { Badge } from '../../../shared/ui/card.tsx';
 import { useStartWorkout } from '../../../features/start-workout/model/useStartWorkout.ts';
+import { formatWeight } from '../../../shared/lib/units.ts';
+import { useAuthStore } from '../../../entities/user/model/authStore.ts';
 import { generateUUID } from '../../../shared/lib/uuid.ts';
 import { useTranslation } from '../../../shared/lib/i18n/i18n.ts';
 
@@ -27,11 +31,11 @@ export interface SuggestedWorkoutAction {
 
 interface CoachWorkoutCardProps {
   workout: SuggestedWorkoutAction;
-  compact?: boolean;
 }
 
-export const CoachWorkoutCard: React.FC<CoachWorkoutCardProps> = ({ workout, compact = false }) => {
-  const { language } = useTranslation();
+export const CoachWorkoutCard: React.FC<CoachWorkoutCardProps> = ({ workout }) => {
+  const { t } = useTranslation();
+  const unitPref = useAuthStore((s) => s.unitPreference);
   const startWorkout = useStartWorkout();
   const queryClient = useQueryClient();
   const [isSaving, setIsSaving] = useState(false);
@@ -62,10 +66,13 @@ export const CoachWorkoutCard: React.FC<CoachWorkoutCardProps> = ({ workout, com
         method: 'POST',
         body: JSON.stringify({
           name: workout.title,
-          notes: workout.subtitle ? `${workout.subtitle} (${workout.target_rir})` : workout.target_rir,
+          notes: workout.subtitle
+            ? `${workout.subtitle} (${workout.target_rir})`
+            : workout.target_rir,
           exercises: workout.exercises.map((ex, idx) => ({
             exercise_id:
-              ex.exercise_id && ex.exercise_id !== '00000000-0000-0000-0000-000000000000'
+              ex.exercise_id &&
+              ex.exercise_id !== '00000000-0000-0000-0000-000000000000'
                 ? ex.exercise_id
                 : generateUUID(),
             exercise_name: ex.exercise_name,
@@ -79,69 +86,70 @@ export const CoachWorkoutCard: React.FC<CoachWorkoutCardProps> = ({ workout, com
       setIsSaved(true);
       void queryClient.invalidateQueries({ queryKey: ['routines'] });
     } catch {
-      // Ignore error
+      // Ignore save error
     } finally {
       setIsSaving(false);
     }
   };
 
-  const labels = {
-    start: language === 'uz' ? 'Boshlash' : language === 'en' ? 'Start Workout' : 'Начать тренировку',
-    save: language === 'uz' ? 'Shablonga' : language === 'en' ? 'Save Routine' : 'В шаблоны',
-    saved: language === 'uz' ? 'Saqlandi' : language === 'en' ? 'Saved' : 'Сохранено',
-    min: language === 'uz' ? 'daq' : language === 'en' ? 'min' : 'мин',
-  };
-
   return (
-    <div className="w-full max-w-full min-w-0 overflow-hidden rounded-[18px] bg-white border border-[#ECEAF6] p-3.5 space-y-2.5 royal-card-shadow">
+    <div className="w-full max-w-full min-w-0 overflow-hidden rounded-[14px] bg-[var(--bg-well)] border border-[var(--border-subtle)] p-3.5 space-y-3">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <Dumbbell className="w-3.5 h-3.5 text-[#6D28D9] shrink-0" />
-            <h4 className="text-xs sm:text-sm font-bold text-[#1E1B4B] truncate">{workout.title}</h4>
+          <div className="flex items-center gap-1.5">
+            <Dumbbell className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+            <h4 className="text-sm font-bold text-[var(--text-primary)] truncate">
+              {workout.title}
+            </h4>
           </div>
           {workout.subtitle && (
-            <p className="text-[11px] text-[#6B7280] truncate mt-0.5">{workout.subtitle}</p>
+            <p className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
+              {workout.subtitle}
+            </p>
           )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
           {workout.target_rir && (
-            <span className="px-2 py-0.5 rounded-[8px] bg-[#F0EFFE] text-[#6D28D9] border border-[#DDD6FE] text-[10px] font-mono tabular-nums font-bold flex items-center gap-1">
+            <Badge variant="brand" size="sm">
               <Zap className="w-2.5 h-2.5" />
-              {workout.target_rir}
-            </span>
+              <span>{workout.target_rir}</span>
+            </Badge>
           )}
           {workout.estimated_minutes > 0 && (
-            <span className="px-2 py-0.5 rounded-[8px] bg-[#F8F7FC] text-[#6B7280] border border-[#ECEAF6] text-[10px] font-mono tabular-nums flex items-center gap-1">
-              <Clock className="w-2.5 h-2.5 text-[#94A3B8]" />
-              {workout.estimated_minutes} {labels.min}
-            </span>
+            <Badge variant="neutral" size="sm">
+              <Clock className="w-2.5 h-2.5" />
+              <span>
+                {workout.estimated_minutes} {t('common.min')}
+              </span>
+            </Badge>
           )}
         </div>
       </div>
 
-      {/* Exercises Compact Grid */}
-      <div className={`grid gap-1.5 ${compact ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+      {/* Full Exercise Preview List before starting */}
+      <div className="divide-y divide-[var(--border-subtle)] rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-3 py-1">
         {workout.exercises.map((ex, i) => (
           <div
             key={i}
-            className="px-3 py-2 rounded-[12px] bg-[#F8F7FC] border border-[#ECEAF6] flex items-center justify-between gap-2 text-xs"
+            className="py-2 flex items-center justify-between gap-2 text-xs"
           >
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="w-5 h-5 rounded-[6px] bg-white border border-[#ECEAF6] text-[#6D28D9] font-mono tabular-nums text-[10px] font-bold flex items-center justify-center shrink-0">
-                {i + 1}
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-[11px] font-bold tabular-nums text-[var(--accent-primary)] shrink-0">
+                {i + 1}.
               </span>
-              <span className="text-[#1E1B4B] font-semibold truncate">{ex.exercise_name}</span>
+              <span className="text-[var(--text-primary)] font-semibold truncate">
+                {ex.exercise_name}
+              </span>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0 font-mono">
-              <span className="text-[#6B7280] font-mono tabular-nums text-[11px]">
-                {ex.target_sets}×{ex.target_reps}
+            <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
+              <span className="text-[var(--text-secondary)] font-semibold">
+                {ex.target_sets} × {ex.target_reps}
               </span>
               {ex.target_weight_kg && ex.target_weight_kg > 0 ? (
-                <span className="px-1.5 py-0.5 rounded-[6px] bg-[#F0EFFE] text-[#6D28D9] font-mono tabular-nums font-semibold text-[10px] border border-[#DDD6FE]">
-                  {ex.target_weight_kg} кг
+                <span className="text-[var(--accent-primary)] font-bold">
+                  · {formatWeight(ex.target_weight_kg, unitPref)}
                 </span>
               ) : null}
             </div>
@@ -149,39 +157,38 @@ export const CoachWorkoutCard: React.FC<CoachWorkoutCardProps> = ({ workout, com
         ))}
       </div>
 
-      {/* 1-Click Actions */}
-      <div className="flex flex-wrap items-center gap-2 pt-0.5">
-        <button
+      {/* Actions */}
+      <div className="flex items-center gap-2">
+        <Button
           type="button"
-          onClick={handleStart}
-          className="flex-1 min-h-[40px] py-2 px-3 rounded-[12px] violet-btn-gradient text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-opacity hover:opacity-95 cursor-pointer"
+          variant="primary"
+          size="sm"
+          className="flex-1"
+          onClick={() => void handleStart()}
         >
           <Play className="w-3.5 h-3.5 fill-current" />
-          <span>{labels.start}</span>
-        </button>
+          <span>{t('coach.startCardWorkout')}</span>
+        </Button>
 
-        <button
+        <Button
           type="button"
-          onClick={handleSaveRoutine}
+          variant="outline"
+          size="sm"
           disabled={isSaving || isSaved}
-          className={`min-h-[40px] py-2 px-3 rounded-[12px] border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-            isSaved
-              ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#059669]'
-              : 'bg-[#F8F7FC] hover:bg-[#F0EFFE] border-[#ECEAF6] text-[#1E1B4B]'
-          }`}
+          onClick={() => void handleSaveRoutine()}
         >
           {isSaved ? (
             <>
-              <Check className="w-3.5 h-3.5 text-[#10B981]" />
-              <span>{labels.saved}</span>
+              <Check className="w-3.5 h-3.5 text-[var(--status-ok)]" />
+              <span>{t('coach.savedToRoutines')}</span>
             </>
           ) : (
             <>
-              <BookmarkPlus className="w-3.5 h-3.5 text-[#6D28D9]" />
-              <span>{labels.save}</span>
+              <BookmarkPlus className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+              <span>{t('coach.saveToRoutines')}</span>
             </>
           )}
-        </button>
+        </Button>
       </div>
     </div>
   );

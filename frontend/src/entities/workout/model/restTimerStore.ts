@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { t } from '../../../shared/lib/i18n/i18n.ts';
 import {
   playRestCompleteSound,
   playCountdownTickSound,
@@ -35,8 +36,8 @@ function fireRestCompleteNotification() {
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission === 'granted') {
     try {
-      new Notification('Отдых завершён — duda.uz', {
-        body: 'Пора переходить к следующему подходу!',
+      new Notification(t('activeWorkout.restCompletedTitle'), {
+        body: t('activeWorkout.restCompletedBody'),
         tag: 'duda-rest-timer',
         renotify: true,
       } as NotificationOptions);

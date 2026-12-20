@@ -15713,8 +15713,143 @@ export const EXERCISE_DATABASE: Record<string, {
   }
 };
 
-// Direct normalized alias dictionary for fast O(1) lookup
+// Studio 2-frame custom illustrations (0.jpg = start, 1.jpg = peak) for movements not in free-exercise-db
+const CUSTOM_GENERATED_EXERCISES: Record<string, ExerciseMeta> = {
+  Custom_Bulgarian_Split_Squat: {
+    id: 'Custom_Bulgarian_Split_Squat',
+    name: 'Bulgarian Split Squat',
+    primaryMuscles: ['quadriceps', 'glutes'],
+    secondaryMuscles: ['hamstrings', 'calves'],
+    equipment: 'dumbbell',
+    instructions: [
+      'Stand in a split stance with your rear foot resting laces-down on a flat bench and hold dumbbells at your sides.',
+      'Lower your hips under control until your front thigh is parallel to the floor while keeping your torso tall and knee tracking over toes.',
+      'Drive through your front mid-foot and heel back up to the starting position.'
+    ],
+    images: [
+      '/exercises/custom/bulgarian_split_squat/0.jpg',
+      '/exercises/custom/bulgarian_split_squat/1.jpg',
+    ],
+  },
+  Custom_Burpee: {
+    id: 'Custom_Burpee',
+    name: 'Burpee',
+    primaryMuscles: ['full_body', 'cardio'],
+    secondaryMuscles: ['chest', 'quadriceps', 'shoulders', 'abdominals'],
+    equipment: 'body only',
+    instructions: [
+      'Drop into a tight plank or bottom push-up position with hands beneath your shoulders and core braced.',
+      'Snap your feet forward under your hips and explode vertically into an overhead jump, landing softly with bent knees.'
+    ],
+    images: [
+      '/exercises/custom/burpee/0.jpg',
+      '/exercises/custom/burpee/1.jpg',
+    ],
+  },
+  Custom_Mobility_Flow: {
+    id: 'Custom_Mobility_Flow',
+    name: 'Mobility & Stretching',
+    primaryMuscles: ['full_body'],
+    secondaryMuscles: ['hamstrings', 'glutes', 'middle back', 'shoulders'],
+    equipment: 'body only',
+    instructions: [
+      'Step into a deep runner lunge with your back leg extended and hands planted firmly on the mat.',
+      'Inhale as you lower toward the floor, then exhale and rotate your thoracic spine open, reaching your arm straight overhead.'
+    ],
+    images: [
+      '/exercises/custom/mobility_flow/0.jpg',
+      '/exercises/custom/mobility_flow/1.jpg',
+    ],
+  },
+  Custom_Hip_Thrust: {
+    id: 'Custom_Hip_Thrust',
+    name: 'Hip Thrust',
+    primaryMuscles: ['glutes'],
+    secondaryMuscles: ['hamstrings', 'abdominals'],
+    equipment: 'barbell',
+    instructions: [
+      'Rest your upper back against a sturdy bench with a padded barbell across your crease of hips and shins vertical at the top.',
+      'Lower your hips under control, then drive through your heels to full hip extension and hold peak glute contraction for 1 second.'
+    ],
+    images: [
+      '/exercises/custom/hip_thrust/0.jpg',
+      '/exercises/custom/hip_thrust/1.jpg',
+    ],
+  },
+};
+
+// Direct UUID mapping for seeded standard & cardio exercises
+const EXERCISE_UUID_MAP: Record<string, string> = {
+  '10000000-0000-0000-0000-000000000001': 'Barbell_Bench_Press_-_Medium_Grip',
+  '10000000-0000-0000-0000-000000000002': 'Barbell_Incline_Bench_Press_-_Medium_Grip',
+  '10000000-0000-0000-0000-000000000003': 'Decline_Barbell_Bench_Press',
+  '10000000-0000-0000-0000-000000000004': 'Dumbbell_Bench_Press',
+  '10000000-0000-0000-0000-000000000005': 'Incline_Dumbbell_Press',
+  '10000000-0000-0000-0000-000000000006': 'Dumbbell_Flyes',
+  '10000000-0000-0000-0000-000000000007': 'Cable_Crossover',
+  '10000000-0000-0000-0000-000000000008': 'Dips_-_Chest_Version',
+  '10000000-0000-0000-0000-000000000009': 'Pushups',
+  '10000000-0000-0000-0000-000000000010': 'Leverage_Chest_Press',
+  '10000000-0000-0000-0000-000000000011': 'Butterfly',
+  '10000000-0000-0000-0000-000000000012': 'Smith_Machine_Bench_Press',
+  '20000000-0000-0000-0000-000000000001': 'Barbell_Deadlift',
+  '20000000-0000-0000-0000-000000000002': 'Bent_Over_Barbell_Row',
+  '20000000-0000-0000-0000-000000000003': 'Pullups',
+  '20000000-0000-0000-0000-000000000004': 'Chin-Up',
+  '20000000-0000-0000-0000-000000000005': 'Wide-Grip_Lat_Pulldown',
+  '20000000-0000-0000-0000-000000000006': 'Seated_Cable_Rows',
+  '20000000-0000-0000-0000-000000000007': 'One-Arm_Dumbbell_Row',
+  '20000000-0000-0000-0000-000000000008': 'T-Bar_Row_with_Handle',
+  '20000000-0000-0000-0000-000000000009': 'Face_Pull',
+  '20000000-0000-0000-0000-000000000010': 'Hyperextensions_Back_Extensions',
+  '30000000-0000-0000-0000-000000000001': 'Barbell_Squat',
+  '30000000-0000-0000-0000-000000000002': 'Front_Barbell_Squat',
+  '30000000-0000-0000-0000-000000000003': 'Leg_Press',
+  '30000000-0000-0000-0000-000000000004': 'Leg_Extensions',
+  '30000000-0000-0000-0000-000000000005': 'Custom_Bulgarian_Split_Squat',
+  '30000000-0000-0000-0000-000000000006': 'Dumbbell_Lunges',
+  '30000000-0000-0000-0000-000000000007': 'Hack_Squat',
+  '30000000-0000-0000-0000-000000000008': 'Goblet_Squat',
+  '40000000-0000-0000-0000-000000000001': 'Romanian_Deadlift',
+  '40000000-0000-0000-0000-000000000002': 'Stiff-Legged_Dumbbell_Deadlift',
+  '40000000-0000-0000-0000-000000000003': 'Lying_Leg_Curls',
+  '40000000-0000-0000-0000-000000000004': 'Seated_Leg_Curl',
+  '40000000-0000-0000-0000-000000000005': 'Barbell_Hip_Thrust',
+  '50000000-0000-0000-0000-000000000001': 'Standing_Military_Press',
+  '50000000-0000-0000-0000-000000000002': 'Seated_Dumbbell_Press',
+  '50000000-0000-0000-0000-000000000003': 'Side_Lateral_Raise',
+  '50000000-0000-0000-0000-000000000004': 'Cable_Seated_Lateral_Raise',
+  '50000000-0000-0000-0000-000000000005': 'Seated_Bent-Over_Rear_Delt_Raise',
+  '50000000-0000-0000-0000-000000000006': 'Arnold_Dumbbell_Press',
+  '50000000-0000-0000-0000-000000000007': 'Upright_Barbell_Row',
+  '60000000-0000-0000-0000-000000000001': 'Barbell_Curl',
+  '60000000-0000-0000-0000-000000000002': 'Dumbbell_Bicep_Curl',
+  '60000000-0000-0000-0000-000000000003': 'Hammer_Curls',
+  '60000000-0000-0000-0000-000000000004': 'Incline_Dumbbell_Curl',
+  '60000000-0000-0000-0000-000000000005': 'Preacher_Curl',
+  '60000000-0000-0000-0000-000000000006': 'Standing_Biceps_Cable_Curl',
+  '70000000-0000-0000-0000-000000000001': 'Triceps_Pushdown',
+  '70000000-0000-0000-0000-000000000002': 'EZ-Bar_Skullcrusher',
+  '70000000-0000-0000-0000-000000000003': 'Standing_Dumbbell_Triceps_Extension',
+  '70000000-0000-0000-0000-000000000004': 'Close-Grip_Barbell_Bench_Press',
+  '70000000-0000-0000-0000-000000000005': 'Dips_-_Triceps_Version',
+  '80000000-0000-0000-0000-000000000001': 'Plank',
+  '80000000-0000-0000-0000-000000000002': 'Hanging_Leg_Raise',
+  '80000000-0000-0000-0000-000000000003': 'Cable_Crunch',
+  '80000000-0000-0000-0000-000000000004': 'Barbell_Ab_Rollout',
+  '90000000-0000-0000-0000-000000000001': 'Standing_Calf_Raises',
+  '90000000-0000-0000-0000-000000000002': 'Seated_Calf_Raise',
+  '91000000-0000-0000-0000-000000000001': 'Running_Treadmill',
+  '91000000-0000-0000-0000-000000000002': 'Bicycling_Stationary',
+  '91000000-0000-0000-0000-000000000003': 'Rowing_Stationary',
+  '91000000-0000-0000-0000-000000000004': 'Rope_Jumping',
+  '91000000-0000-0000-0000-000000000005': 'Walking_Treadmill',
+  '91000000-0000-0000-0000-000000000006': 'Custom_Mobility_Flow',
+};
+
+// Direct normalized alias dictionary (EN + RU + UZ + Cardio/Mobility) for fast O(1) lookup
 export const EXERCISE_ALIASES: Record<string, string> = {
+  // English Chest
   'bench press': 'Barbell_Bench_Press_-_Medium_Grip',
   'barbell bench press': 'Barbell_Bench_Press_-_Medium_Grip',
   'flat bench press': 'Barbell_Bench_Press_-_Medium_Grip',
@@ -15724,288 +15859,667 @@ export const EXERCISE_ALIASES: Record<string, string> = {
   'incline barbell bench press': 'Barbell_Incline_Bench_Press_-_Medium_Grip',
   'incline bench press': 'Barbell_Incline_Bench_Press_-_Medium_Grip',
   'decline bench press': 'Decline_Barbell_Bench_Press',
+  'decline barbell bench press': 'Decline_Barbell_Bench_Press',
   'dumbbell bench press': 'Dumbbell_Bench_Press',
   'dumbbell press': 'Dumbbell_Bench_Press',
   'dumbbell flyes': 'Dumbbell_Flyes',
   'dumbbell fly': 'Dumbbell_Flyes',
   'cable fly': 'Flat_Bench_Cable_Flyes',
   'cable crossover': 'Cable_Crossover',
+  'upper chest crossover': 'Low_Cable_Crossover',
+  'cable upper chest crossover': 'Low_Cable_Crossover',
+  'machine chest press': 'Leverage_Chest_Press',
+  'pec deck fly': 'Butterfly',
+  'pec deck': 'Butterfly',
   'push up': 'Pushups',
   'push-up': 'Pushups',
   'pushups': 'Pushups',
   'dip': 'Dips_-_Chest_Version',
   'dips': 'Dips_-_Chest_Version',
+  'chest dip': 'Dips_-_Chest_Version',
   'chest dips': 'Dips_-_Chest_Version',
-  'tricep dips': 'Parallel_Bar_Dip',
-  
+  'tricep dip': 'Dips_-_Triceps_Version',
+  'tricep dips': 'Dips_-_Triceps_Version',
+
+  // English Legs & Glutes
   'squat': 'Barbell_Squat',
   'barbell squat': 'Barbell_Squat',
   'barbell back squat': 'Barbell_Squat',
   'back squat': 'Barbell_Squat',
   'front squat': 'Front_Barbell_Squat',
   'leg press': 'Leg_Press',
+  'machine leg press': 'Leg_Press',
   'goblet squat': 'Goblet_Squat',
-  'hack squat': 'Barbell_Hack_Squat',
+  'kettlebell goblet squat': 'Goblet_Squat',
+  'hack squat': 'Hack_Squat',
   'leg extension': 'Leg_Extensions',
   'leg extensions': 'Leg_Extensions',
+  'machine leg extension': 'Leg_Extensions',
   'leg curl': 'Lying_Leg_Curls',
   'lying leg curl': 'Lying_Leg_Curls',
   'seated leg curl': 'Seated_Leg_Curl',
+  'machine seated leg curl': 'Seated_Leg_Curl',
   'romanian deadlift': 'Romanian_Deadlift',
+  'barbell romanian deadlift': 'Romanian_Deadlift',
   'rdl': 'Romanian_Deadlift',
-  'dumbbell romanian deadlift': 'Romanian_Deadlift_from_Deficit',
+  'dumbbell romanian deadlift': 'Stiff-Legged_Dumbbell_Deadlift',
   'deadlift': 'Barbell_Deadlift',
   'barbell deadlift': 'Barbell_Deadlift',
   'conventional deadlift': 'Barbell_Deadlift',
   'sumo deadlift': 'Sumo_Deadlift',
   'standing calf raise': 'Standing_Calf_Raises',
   'standing calf raises': 'Standing_Calf_Raises',
-  'seated calf raise': 'Barbell_Seated_Calf_Raise',
-  'seated calf raises': 'Barbell_Seated_Calf_Raise',
+  'dumbbell calf raise': 'Standing_Calf_Raises',
+  'seated calf raise': 'Seated_Calf_Raise',
+  'seated calf raises': 'Seated_Calf_Raise',
   'calf raise': 'Standing_Calf_Raises',
   'calf raises': 'Standing_Calf_Raises',
   'hip thrust': 'Barbell_Hip_Thrust',
   'barbell hip thrust': 'Barbell_Hip_Thrust',
+  'bench hip thrust': 'Barbell_Hip_Thrust',
+  'machine hip thrust': 'Custom_Hip_Thrust',
+  'hip thrust machine': 'Custom_Hip_Thrust',
   'lunges': 'Dumbbell_Lunges',
   'dumbbell lunges': 'Dumbbell_Lunges',
-  'walking lunges': 'Dumbbell_Lunges',
-  'bulgarian split squat': 'Split_Squat_with_Dumbbells',
-  
+  'walking lunge': 'Barbell_Walking_Lunge',
+  'walking lunges': 'Barbell_Walking_Lunge',
+  'bulgarian split squat': 'Custom_Bulgarian_Split_Squat',
+  'bulgarian split squats': 'Custom_Bulgarian_Split_Squat',
+
+  // English Back
   'pull up': 'Pullups',
   'pull-up': 'Pullups',
   'pullups': 'Pullups',
+  'weighted pull up': 'Pullups',
+  'weighted pull-up': 'Pullups',
+  'weighted pullup': 'Pullups',
+  'weighted pullups': 'Pullups',
   'chin up': 'Chin-Up',
   'chin-up': 'Chin-Up',
   'chinups': 'Chin-Up',
   'lat pulldown': 'Wide-Grip_Lat_Pulldown',
   'cable lat pulldown': 'Wide-Grip_Lat_Pulldown',
+  'cable lat pulldown wide grip': 'Wide-Grip_Lat_Pulldown',
   'wide-grip lat pulldown': 'Wide-Grip_Lat_Pulldown',
   'close grip lat pulldown': 'Close-Grip_Front_Lat_Pulldown',
+  'reverse lat pulldown': 'Underhand_Cable_Pulldowns',
+  'reverse lat pull down': 'Underhand_Cable_Pulldowns',
+  'machine reverse lat pulldown': 'Underhand_Cable_Pulldowns',
+  'machine reverse lat pulldown close grip': 'Underhand_Cable_Pulldowns',
   'barbell row': 'Bent_Over_Barbell_Row',
+  'barbell bent over row': 'Bent_Over_Barbell_Row',
   'bent over row': 'Bent_Over_Barbell_Row',
   'bent-over barbell row': 'Bent_Over_Barbell_Row',
   'dumbbell row': 'One-Arm_Dumbbell_Row',
   'one arm dumbbell row': 'One-Arm_Dumbbell_Row',
+  'one-arm dumbbell row': 'One-Arm_Dumbbell_Row',
   'single arm dumbbell row': 'One-Arm_Dumbbell_Row',
   'seated cable row': 'Seated_Cable_Rows',
+  'cable seated row': 'Seated_Cable_Rows',
   'cable row': 'Seated_Cable_Rows',
   't-bar row': 'T-Bar_Row_with_Handle',
   't bar row': 'T-Bar_Row_with_Handle',
   'face pull': 'Face_Pull',
   'face pulls': 'Face_Pull',
   'cable face pull': 'Face_Pull',
+  'cable rope face pull': 'Face_Pull',
+  'kneeling cable pullover': 'Straight-Arm_Pulldown',
+  'cable pullover': 'Straight-Arm_Pulldown',
   'shrugs': 'Barbell_Shrug',
   'barbell shrug': 'Barbell_Shrug',
   'dumbbell shrug': 'Dumbbell_Shrug',
-  
+  'hyperextensions': 'Hyperextensions_Back_Extensions',
+  'back extension': 'Hyperextensions_Back_Extensions',
+  'back hyperextension': 'Hyperextensions_Back_Extensions',
+  'hyperextension': 'Hyperextensions_Back_Extensions',
+
+  // English Shoulders
   'overhead press': 'Standing_Military_Press',
   'military press': 'Standing_Military_Press',
+  'barbell military press': 'Standing_Military_Press',
   'barbell overhead press': 'Standing_Military_Press',
   'standing military press': 'Standing_Military_Press',
   'dumbbell shoulder press': 'Seated_Dumbbell_Press',
   'seated dumbbell shoulder press': 'Seated_Dumbbell_Press',
   'shoulder press': 'Seated_Dumbbell_Press',
   'arnold press': 'Arnold_Dumbbell_Press',
+  'dumbbell seated arnold press': 'Arnold_Dumbbell_Press',
+  'upright row': 'Upright_Barbell_Row',
   'lateral raise': 'Side_Lateral_Raise',
   'lateral raises': 'Side_Lateral_Raise',
   'side lateral raise': 'Side_Lateral_Raise',
   'dumbbell lateral raise': 'Side_Lateral_Raise',
   'cable lateral raise': 'Cable_Seated_Lateral_Raise',
-  'rear delt fly': 'Side_Lateral_Raise',
+  'cable one-arm lateral raise': 'Cable_Seated_Lateral_Raise',
+  'cable one arm lateral raise': 'Cable_Seated_Lateral_Raise',
+  'rear delt fly': 'Seated_Bent-Over_Rear_Delt_Raise',
   'rear delt flyes': 'Reverse_Flyes',
+  'reverse fly': 'Reverse_Flyes',
   'reverse flyes': 'Reverse_Flyes',
-  'reverse pec deck': 'Reverse_Flyes',
+  'machine reverse fly': 'Reverse_Machine_Flyes',
+  'reverse pec deck': 'Reverse_Machine_Flyes',
   'front raise': 'Front_Dumbbell_Raise',
   'dumbbell front raise': 'Front_Dumbbell_Raise',
-  
+
+  // English Arms
   'bicep curl': 'Dumbbell_Bicep_Curl',
   'biceps curl': 'Dumbbell_Bicep_Curl',
   'barbell curl': 'Barbell_Curl',
+  'barbell bicep curl': 'Barbell_Curl',
   'dumbbell bicep curl': 'Dumbbell_Bicep_Curl',
   'dumbbell curl': 'Dumbbell_Bicep_Curl',
   'hammer curl': 'Hammer_Curls',
   'hammer curls': 'Hammer_Curls',
   'dumbbell hammer curl': 'Hammer_Curls',
+  'dumbbell alternating hammer curl': 'Alternate_Hammer_Curl',
   'incline dumbbell curl': 'Incline_Dumbbell_Curl',
+  'dumbbell incline curl': 'Incline_Dumbbell_Curl',
+  'incline curl': 'Incline_Dumbbell_Curl',
   'preacher curl': 'Preacher_Curl',
   'barbell preacher curl': 'Preacher_Curl',
   'concentration curl': 'Concentration_Curls',
-  'cable curl': 'Cable_Preacher_Curl',
+  'cable curl': 'Standing_Biceps_Cable_Curl',
+  'cable bicep curl': 'Standing_Biceps_Cable_Curl',
   'ez bar curl': 'EZ-Bar_Curl',
   'ez-bar curl': 'EZ-Bar_Curl',
-  
+  'reverse curl': 'Reverse_Barbell_Curl',
+  'reverse curls': 'Reverse_Barbell_Curl',
+  'ez bar reverse curl': 'Reverse_Barbell_Curl',
+  'ez bar curl reverse grip': 'Reverse_Barbell_Curl',
   'tricep pushdown': 'Triceps_Pushdown',
   'triceps pushdown': 'Triceps_Pushdown',
   'cable tricep pushdown': 'Triceps_Pushdown',
+  'tricep rope pushdown': 'Triceps_Pushdown_-_Rope_Attachment',
   'rope pushdown': 'Triceps_Pushdown_-_Rope_Attachment',
   'rope tricep pushdown': 'Triceps_Pushdown_-_Rope_Attachment',
   'skull crusher': 'EZ-Bar_Skullcrusher',
   'skull crushers': 'EZ-Bar_Skullcrusher',
   'skullcrusher': 'EZ-Bar_Skullcrusher',
   'ez-bar skullcrusher': 'EZ-Bar_Skullcrusher',
+  'ez bar tricep extension': 'EZ-Bar_Skullcrusher',
   'overhead tricep extension': 'Standing_Dumbbell_Triceps_Extension',
   'dumbbell tricep extension': 'Standing_Dumbbell_Triceps_Extension',
+  'cable rope overhead tricep extension': 'Cable_Rope_Overhead_Triceps_Extension',
+  'cable tricep kickback': 'One-Legged_Cable_Kickback',
+  'tricep kickback': 'Tricep_Dumbbell_Kickback',
   'close grip bench press': 'Close-Grip_Barbell_Bench_Press',
   'close-grip bench press': 'Close-Grip_Barbell_Bench_Press',
-  'reverse curl': 'Reverse_Barbell_Curl',
-  'reverse curls': 'Reverse_Barbell_Curl',
-  'ez bar reverse curl': 'Reverse_Barbell_Curl',
-  'ez bar curl reverse grip': 'Reverse_Barbell_Curl',
-  'incline curl': 'Incline_Dumbbell_Curl',
-  'kneeling cable pullover': 'Wide-Grip_Lat_Pulldown',
-  'cable pullover': 'Wide-Grip_Lat_Pulldown',
-  'reverse lat pulldown': 'Underhand_Cable_Pulldowns',
-  'reverse lat pull down': 'Underhand_Cable_Pulldowns',
-  'machine reverse lat pulldown': 'Underhand_Cable_Pulldowns',
-  'weighted pull up': 'Pullups',
-  'weighted pullup': 'Pullups',
-  'weighted pullups': 'Pullups',
-  'upper chest crossover': 'Cable_Crossover',
-  'cable upper chest crossover': 'Cable_Crossover',
-  'cable one-arm lateral raise': 'Cable_Seated_Lateral_Raise',
-  'cable one arm lateral raise': 'Cable_Seated_Lateral_Raise',
-  'cable tricep kickback': 'Dumbbell_Kickback',
-  'ez bar tricep extension': 'EZ-Bar_Skullcrusher',
-  'cable rope overhead tricep extension': 'Standing_Dumbbell_Triceps_Extension',
-  'cable rope face pull': 'Face_Pull',
-  'machine reverse fly': 'Reverse_Flyes',
-  'reverse fly': 'Reverse_Flyes',
-  'decline crunch': 'Decline_Crunch',
-  'bench weighted decline crunch': 'Decline_Crunch',
-  'weighted decline crunch': 'Decline_Crunch',
-  'weighted hanging knee raise': 'Hanging_Leg_Raise',
-  'dumbbell calf raise': 'Standing_Calf_Raises',
-  'kettlebell goblet squat': 'Goblet_Squat',
-  'bench hip thrust': 'Barbell_Hip_Thrust',
-  'barbell romanian deadlift': 'Romanian_Deadlift',
-  'barbell military press': 'Standing_Military_Press',
   'barbell bench press (close grip)': 'Close-Grip_Barbell_Bench_Press',
   'barbell bench press close grip': 'Close-Grip_Barbell_Bench_Press',
-  
+
+  // English Core & Cardio / Mobility
   'hanging leg raise': 'Hanging_Leg_Raise',
   'hanging knee raise': 'Hanging_Leg_Raise',
+  'weighted hanging knee raise': 'Hanging_Leg_Raise',
   'cable crunch': 'Cable_Crunch',
   'cable crunches': 'Cable_Crunch',
   'plank': 'Plank',
-  'ab wheel rollout': 'Ab_Roller',
-  'ab roller': 'Ab_Roller',
+  'ab wheel rollout': 'Barbell_Ab_Rollout',
+  'ab wheel': 'Barbell_Ab_Rollout',
+  'ab roller': 'Barbell_Ab_Rollout',
   'crunches': 'Crunches',
   'crunch': 'Crunches',
+  'decline crunch': 'Decline_Crunch',
+  'bench weighted decline crunch': 'Decline_Crunch',
+  'weighted decline crunch': 'Decline_Crunch',
   'russian twist': 'Russian_Twist',
-  'hyperextensions': 'Hyperextensions_Back_Extensions',
-  'back extension': 'Hyperextensions_Back_Extensions',
-  'hyperextension': 'Hyperextensions_Back_Extensions'
+  'burpee': 'Custom_Burpee',
+  'burpees': 'Custom_Burpee',
+  'treadmill running': 'Running_Treadmill',
+  'treadmill': 'Running_Treadmill',
+  'running': 'Running_Treadmill',
+  'stationary cycling': 'Bicycling_Stationary',
+  'stationary bike': 'Bicycling_Stationary',
+  'cycling': 'Bicycling_Stationary',
+  'rowing machine': 'Rowing_Stationary',
+  'indoor rowing': 'Rowing_Stationary',
+  'jump rope': 'Rope_Jumping',
+  'skipping rope': 'Rope_Jumping',
+  'incline walking': 'Walking_Treadmill',
+  'treadmill walking': 'Walking_Treadmill',
+  'elliptical': 'Elliptical_Trainer',
+  'stairmaster': 'Step_Mill',
+  'stair climber': 'Step_Mill',
+  'mobility & stretching': 'Custom_Mobility_Flow',
+  'mobility stretching': 'Custom_Mobility_Flow',
+  'mobility': 'Custom_Mobility_Flow',
+  'stretching': 'Custom_Mobility_Flow',
+
+  // Russian Aliases (Грудь, Спина, Ноги, Плечи, Руки, Пресс, Кардио)
+  'жим лежа': 'Barbell_Bench_Press_-_Medium_Grip',
+  'жим штанги лежа': 'Barbell_Bench_Press_-_Medium_Grip',
+  'жим штанги на горизонтальной скамье': 'Barbell_Bench_Press_-_Medium_Grip',
+  'жим штанги на наклонной скамье': 'Barbell_Incline_Bench_Press_-_Medium_Grip',
+  'жим на наклонной': 'Barbell_Incline_Bench_Press_-_Medium_Grip',
+  'наклонный жим штанги': 'Barbell_Incline_Bench_Press_-_Medium_Grip',
+  'жим штанги головой вниз': 'Decline_Barbell_Bench_Press',
+  'жим гантелей лежа': 'Dumbbell_Bench_Press',
+  'жим гантелей': 'Dumbbell_Bench_Press',
+  'жим гантелей на наклонной': 'Incline_Dumbbell_Press',
+  'жим гантелей на наклонной скамье': 'Incline_Dumbbell_Press',
+  'разводка гантелей': 'Dumbbell_Flyes',
+  'разведение гантелей лежа': 'Dumbbell_Flyes',
+  'сведение рук в кроссовере': 'Cable_Crossover',
+  'кроссовер': 'Cable_Crossover',
+  'бабочка': 'Butterfly',
+  'пек дек': 'Butterfly',
+  'сведения в тренажере': 'Butterfly',
+  'жим в тренажере на грудь': 'Leverage_Chest_Press',
+  'жим в хаммере': 'Leverage_Chest_Press',
+  'жим в смите': 'Smith_Machine_Bench_Press',
+  'отжимания': 'Pushups',
+  'отжимания от пола': 'Pushups',
+  'отжимания на брусьях': 'Dips_-_Chest_Version',
+  'брусья': 'Dips_-_Chest_Version',
+  'жим узким хватом': 'Close-Grip_Barbell_Bench_Press',
+
+  'становая тяга': 'Barbell_Deadlift',
+  'становая тяга сумо': 'Sumo_Deadlift',
+  'румынская тяга': 'Romanian_Deadlift',
+  'мертвая тяга': 'Romanian_Deadlift',
+  'румынская тяга с гантелями': 'Stiff-Legged_Dumbbell_Deadlift',
+  'тяга штанги в наклоне': 'Bent_Over_Barbell_Row',
+  'тяга в наклоне': 'Bent_Over_Barbell_Row',
+  'тяга т грифа': 'T-Bar_Row_with_Handle',
+  'тяга гантели одной рукой': 'One-Arm_Dumbbell_Row',
+  'тяга гантели в наклоне': 'One-Arm_Dumbbell_Row',
+  'подтягивания': 'Pullups',
+  'подтягивания широким хватом': 'Pullups',
+  'подтягивания с весом': 'Pullups',
+  'подтягивания обратным хватом': 'Chin-Up',
+  'тяга верхнего блока': 'Wide-Grip_Lat_Pulldown',
+  'тяга верхнего блока к груди': 'Wide-Grip_Lat_Pulldown',
+  'тяга верхнего блока обратным хватом': 'Underhand_Cable_Pulldowns',
+  'тяга горизонтального блока': 'Seated_Cable_Rows',
+  'тяга нижнего блока': 'Seated_Cable_Rows',
+  'пуловер на блоке': 'Straight-Arm_Pulldown',
+  'тяга к лицу': 'Face_Pull',
+  'фейс пул': 'Face_Pull',
+  'шраги': 'Barbell_Shrug',
+  'шраги со штангой': 'Barbell_Shrug',
+  'шраги с гантелями': 'Dumbbell_Shrug',
+  'гиперэкстензия': 'Hyperextensions_Back_Extensions',
+
+  'приседания': 'Barbell_Squat',
+  'приседания со штангой': 'Barbell_Squat',
+  'присед': 'Barbell_Squat',
+  'фронтальные приседания': 'Front_Barbell_Squat',
+  'гоблет приседания': 'Goblet_Squat',
+  'приседания плие': 'Goblet_Squat',
+  'гакк приседания': 'Hack_Squat',
+  'жим ногами': 'Leg_Press',
+  'разгибание ног': 'Leg_Extensions',
+  'разгибание ног в тренажере': 'Leg_Extensions',
+  'сгибание ног': 'Lying_Leg_Curls',
+  'сгибание ног лежа': 'Lying_Leg_Curls',
+  'сгибание ног сидя': 'Seated_Leg_Curl',
+  'болгарские выпады': 'Custom_Bulgarian_Split_Squat',
+  'болгарские приседания': 'Custom_Bulgarian_Split_Squat',
+  'выпады': 'Dumbbell_Lunges',
+  'выпады с гантелями': 'Dumbbell_Lunges',
+  'шагающие выпады': 'Barbell_Walking_Lunge',
+  'ягодичный мост': 'Barbell_Hip_Thrust',
+  'ягодичный мостик': 'Barbell_Hip_Thrust',
+  'ягодичный мостик со штангой': 'Barbell_Hip_Thrust',
+  'ягодичный мостик в тренажере': 'Custom_Hip_Thrust',
+  'отведение ноги назад': 'Glute_Kickback',
+  'разведение ног в тренажере': 'Thigh_Abductor',
+  'сведение ног в тренажере': 'Thigh_Adductor',
+  'подъем на носки стоя': 'Standing_Calf_Raises',
+  'подъем на носки сидя': 'Seated_Calf_Raise',
+  'икры стоя': 'Standing_Calf_Raises',
+  'икры сидя': 'Seated_Calf_Raise',
+
+  'армейский жим': 'Standing_Military_Press',
+  'жим штанги стоя': 'Standing_Military_Press',
+  'жим над головой': 'Standing_Military_Press',
+  'жим гантелей сидя': 'Seated_Dumbbell_Press',
+  'жим на плечи': 'Seated_Dumbbell_Press',
+  'жим арнольда': 'Arnold_Dumbbell_Press',
+  'махи гантелями в стороны': 'Side_Lateral_Raise',
+  'подъем гантелей через стороны': 'Side_Lateral_Raise',
+  'отведение гантелей в стороны': 'Side_Lateral_Raise',
+  'отведение руки на блоке': 'Cable_Seated_Lateral_Raise',
+  'махи в наклоне': 'Seated_Bent-Over_Rear_Delt_Raise',
+  'обратная бабочка': 'Reverse_Machine_Flyes',
+  'обратные разведения': 'Reverse_Flyes',
+  'подъем гантелей перед собой': 'Front_Dumbbell_Raise',
+  'протяжка со штангой': 'Upright_Barbell_Row',
+  'тяга штанги к подбородку': 'Upright_Barbell_Row',
+
+  'подъем на бицепс': 'Barbell_Curl',
+  'подъем штанги на бицепс': 'Barbell_Curl',
+  'сгибание рук со штангой': 'Barbell_Curl',
+  'подъем ez штанги на бицепс': 'EZ-Bar_Curl',
+  'подъем гантелей на бицепс': 'Dumbbell_Bicep_Curl',
+  'сгибание рук с гантелями': 'Dumbbell_Bicep_Curl',
+  'молотки': 'Hammer_Curls',
+  'молотковые сгибания': 'Hammer_Curls',
+  'бицепс на скамье скотта': 'Preacher_Curl',
+  'скамья скотта': 'Preacher_Curl',
+  'сгибание рук на наклонной скамье': 'Incline_Dumbbell_Curl',
+  'сгибание рук на блоке': 'Standing_Biceps_Cable_Curl',
+  'концентрированный подъем на бицепс': 'Concentration_Curls',
+  'разгибание на трицепс': 'Triceps_Pushdown',
+  'разгибание рук на блоке': 'Triceps_Pushdown',
+  'разгибание рук с канатом': 'Triceps_Pushdown_-_Rope_Attachment',
+  'трицепс на блоке': 'Triceps_Pushdown',
+  'французский жим': 'EZ-Bar_Skullcrusher',
+  'разгибание руки из за головы': 'Standing_Dumbbell_Triceps_Extension',
+  'разгибание рук из за головы': 'Cable_Rope_Overhead_Triceps_Extension',
+  'обратные отжимания': 'Bench_Dips',
+
+  'планка': 'Plank',
+  'подъем ног в висе': 'Hanging_Leg_Raise',
+  'подъем коленей в висе': 'Hanging_Leg_Raise',
+  'скручивания': 'Crunches',
+  'скручивания на блоке': 'Cable_Crunch',
+  'молитва на блоке': 'Cable_Crunch',
+  'ролик для пресса': 'Barbell_Ab_Rollout',
+  'колесо для пресса': 'Barbell_Ab_Rollout',
+  'русский твист': 'Russian_Twist',
+  'скалолаз': 'Mountain_Climbers',
+  'берпи': 'Custom_Burpee',
+
+  'беговая дорожка': 'Running_Treadmill',
+  'бег': 'Running_Treadmill',
+  'бег на дорожке': 'Running_Treadmill',
+  'ходьба в горку': 'Walking_Treadmill',
+  'ходьба на дорожке': 'Walking_Treadmill',
+  'велотренажер': 'Bicycling_Stationary',
+  'гребной тренажер': 'Rowing_Stationary',
+  'гребля': 'Rowing_Stationary',
+  'скакалка': 'Rope_Jumping',
+  'прыжки на скакалке': 'Rope_Jumping',
+  'эллипс': 'Elliptical_Trainer',
+  'эллипсоид': 'Elliptical_Trainer',
+  'эллиптический тренажер': 'Elliptical_Trainer',
+  'степпер': 'Step_Mill',
+  'растяжка': 'Custom_Mobility_Flow',
+  'растяжка и мобильность': 'Custom_Mobility_Flow',
+  'мобильность': 'Custom_Mobility_Flow',
+  'разминка': 'Custom_Mobility_Flow',
+
+  // Uzbek Aliases (O'zbekcha mashqlar)
+  'shtanga yotib siqish': 'Barbell_Bench_Press_-_Medium_Grip',
+  'yotib shtanga siqish': 'Barbell_Bench_Press_-_Medium_Grip',
+  'gantel yotib siqish': 'Dumbbell_Bench_Press',
+  'qiyalikda shtanga siqish': 'Barbell_Incline_Bench_Press_-_Medium_Grip',
+  'qiyalikda gantel siqish': 'Incline_Dumbbell_Press',
+  'otjimaniya': 'Pushups',
+  'brusda otjimaniya': 'Dips_-_Chest_Version',
+  'turnikda tortilish': 'Pullups',
+  'tortilish': 'Pullups',
+  'yuqori blokni tortish': 'Wide-Grip_Lat_Pulldown',
+  'pastki blokni tortish': 'Seated_Cable_Rows',
+  'stanovaya tyaga': 'Barbell_Deadlift',
+  'rumincha tortish': 'Romanian_Deadlift',
+  'shtanga bilan cho qqayish': 'Barbell_Squat',
+  'cho qqayish': 'Barbell_Squat',
+  'prisedaniya': 'Barbell_Squat',
+  'bolgar cho qqayishi': 'Custom_Bulgarian_Split_Squat',
+  'oyoq bilan siqish': 'Leg_Press',
+  'yelkaga gantel siqish': 'Seated_Dumbbell_Press',
+  'armiya siqishi': 'Standing_Military_Press',
+  'gantelni yonga ko tarish': 'Side_Lateral_Raise',
+  'bisepsga shtanga ko tarish': 'Barbell_Curl',
+  'bisepsga gantel ko tarish': 'Dumbbell_Bicep_Curl',
+  'triseps blokda': 'Triceps_Pushdown',
+  'planka': 'Plank',
+  'byorpi': 'Custom_Burpee',
+  'yugurish yo lakchasi': 'Running_Treadmill',
+  'yugurish': 'Running_Treadmill',
+  'velotrenajyor': 'Bicycling_Stationary',
+  'eshkak eshish trenajyori': 'Rowing_Stationary',
+  'arqonda sakrash': 'Rope_Jumping',
+  'qiyalikda yurish': 'Walking_Treadmill',
+  'cho zilish': 'Custom_Mobility_Flow',
 };
 
+function normalizeExerciseKey(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[^a-z0-9а-яўқғҳ]+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function toMetaFromDbEntry(
+  e: { id: string; name: string; p: string[]; s: string[]; eq: string; inst: string[] },
+  displayName?: string
+): ExerciseMeta {
+  return {
+    id: e.id,
+    name: displayName || e.name,
+    primaryMuscles: e.p || [],
+    secondaryMuscles: e.s || [],
+    equipment: e.eq,
+    instructions: e.inst || [],
+    images: [`${CDN_BASE}/${e.id}/0.jpg`, `${CDN_BASE}/${e.id}/1.jpg`],
+  };
+}
+
+function resolveTargetId(targetId: string, displayName?: string): ExerciseMeta | null {
+  const custom = CUSTOM_GENERATED_EXERCISES[targetId];
+  if (custom) {
+    return {
+      ...custom,
+      name: displayName || custom.name,
+    };
+  }
+  const dbEntry = EXERCISE_DATABASE[targetId];
+  if (dbEntry) {
+    return toMetaFromDbEntry(dbEntry, displayName);
+  }
+  return null;
+}
+
+let cachedByNormName: Map<string, string> | null = null;
+let cachedNormAliases: Map<string, string> | null = null;
+
+function ensureVisualIndexes() {
+  if (cachedByNormName && cachedNormAliases) return;
+  cachedByNormName = new Map<string, string>();
+  for (const item of Object.values(EXERCISE_DATABASE)) {
+    cachedByNormName.set(normalizeExerciseKey(item.name), item.id);
+    cachedByNormName.set(normalizeExerciseKey(item.id), item.id);
+  }
+  for (const custom of Object.values(CUSTOM_GENERATED_EXERCISES)) {
+    cachedByNormName.set(normalizeExerciseKey(custom.name), custom.id);
+    cachedByNormName.set(normalizeExerciseKey(custom.id), custom.id);
+  }
+
+  cachedNormAliases = new Map<string, string>();
+  for (const [k, v] of Object.entries(EXERCISE_ALIASES)) {
+    cachedNormAliases.set(normalizeExerciseKey(k), v);
+  }
+}
+
 /**
- * Resolves exercise visual metadata and images based on name or ID.
+ * Resolves exercise visual metadata and 2-frame ("туда-сюда") images based on name or ID.
  */
-export function getExerciseVisual(nameOrId: string, fallbackMuscle?: string): ExerciseMeta {
-  if (!nameOrId) {
+export function getExerciseVisual(
+  nameOrId: string,
+  fallbackMuscle?: string,
+  exerciseId?: string
+): ExerciseMeta {
+  ensureVisualIndexes();
+
+  // 0. Check explicit exerciseId UUID if provided
+  if (exerciseId) {
+    const cleanUuid = exerciseId.trim().toLowerCase();
+    const uuidTarget = EXERCISE_UUID_MAP[cleanUuid];
+    if (uuidTarget) {
+      const hit = resolveTargetId(uuidTarget, nameOrId?.trim() || undefined);
+      if (hit) return hit;
+    }
+    const directById = resolveTargetId(exerciseId.trim(), nameOrId?.trim() || undefined);
+    if (directById) return directById;
+  }
+
+  if (!nameOrId || !nameOrId.trim()) {
     return getFallbackMeta('Exercise', fallbackMuscle);
   }
 
   const clean = nameOrId.trim();
-  const lower = clean.toLowerCase();
+  const lower = clean.toLowerCase().replace(/ё/g, 'е');
 
-  // 1. Direct ID lookup in DB
-  if (EXERCISE_DATABASE[clean]) {
-    const e = EXERCISE_DATABASE[clean];
-    return {
-      id: e.id,
-      name: e.name,
-      primaryMuscles: e.p || [],
-      secondaryMuscles: e.s || [],
-      equipment: e.eq,
-      instructions: e.inst || [],
-      images: [
-        `${CDN_BASE}/${e.id}/0.jpg`,
-        `${CDN_BASE}/${e.id}/1.jpg`,
-      ],
-    };
+  // 0b. Check if nameOrId itself is a seeded UUID
+  const selfUuidTarget = EXERCISE_UUID_MAP[lower];
+  if (selfUuidTarget) {
+    const hit = resolveTargetId(selfUuidTarget);
+    if (hit) return hit;
   }
+
+  // 1. Direct ID lookup in DB or Custom Studio visuals
+  const direct = resolveTargetId(clean);
+  if (direct) return direct;
 
   // 2. Direct Alias lookup
   const aliasId = EXERCISE_ALIASES[lower];
-  if (aliasId && EXERCISE_DATABASE[aliasId]) {
-    const e = EXERCISE_DATABASE[aliasId];
-    return {
-      id: e.id,
-      name: clean,
-      primaryMuscles: e.p || [],
-      secondaryMuscles: e.s || [],
-      equipment: e.eq,
-      instructions: e.inst || [],
-      images: [
-        `${CDN_BASE}/${e.id}/0.jpg`,
-        `${CDN_BASE}/${e.id}/1.jpg`,
-      ],
-    };
+  if (aliasId) {
+    const hit = resolveTargetId(aliasId, clean);
+    if (hit) return hit;
   }
 
-  // 3. Normalized matching (strip punctuation like parens, dashes)
-  const norm = lower.replace(/[()_\-]/g, ' ').replace(/\s+/g, ' ').trim();
-  const directNorm = EXERCISE_ALIASES[norm];
-  if (directNorm && EXERCISE_DATABASE[directNorm]) {
-    const e = EXERCISE_DATABASE[directNorm];
-    return {
-      id: e.id,
-      name: clean,
-      primaryMuscles: e.p || [],
-      secondaryMuscles: e.s || [],
-      equipment: e.eq,
-      instructions: e.inst || [],
-      images: [
-        `${CDN_BASE}/${e.id}/0.jpg`,
-        `${CDN_BASE}/${e.id}/1.jpg`,
-      ],
-    };
+  // 3. Normalized alias & exact normalized DB name/ID match (fixes 285+ exact matches!)
+  const norm = normalizeExerciseKey(clean);
+  const normAlias = cachedNormAliases!.get(norm);
+  if (normAlias) {
+    const hit = resolveTargetId(normAlias, clean);
+    if (hit) return hit;
   }
 
-  // 4. Fuzzy / word match
+  const exactNormId = cachedByNormName!.get(norm);
+  if (exactNormId) {
+    const hit = resolveTargetId(exactNormId, clean);
+    if (hit) return hit;
+  }
+
+  // 4. Word-overlap fuzzy match
   const words = norm.split(' ').filter((w) => w.length > 2);
-  let bestEntry: any = null;
-  let bestScore = 0;
+  if (words.length > 0) {
+    let bestEntry: any = null;
+    let bestScore = 0;
+    let bestLenDelta = Infinity;
 
-  for (const item of Object.values(EXERCISE_DATABASE)) {
-    const itemNorm = item.name.toLowerCase().replace(/[()_\-]/g, ' ');
-    if (itemNorm === norm) {
-      bestEntry = item;
-      break;
+    for (const item of Object.values(EXERCISE_DATABASE)) {
+      const itemNorm = normalizeExerciseKey(item.name);
+      let score = 0;
+      for (const w of words) {
+        if (itemNorm.includes(w)) score++;
+      }
+      const lenDelta = Math.abs(itemNorm.length - norm.length);
+      if (score > bestScore || (score === bestScore && score > 0 && lenDelta < bestLenDelta)) {
+        bestScore = score;
+        bestEntry = item;
+        bestLenDelta = lenDelta;
+      }
     }
-    let score = 0;
-    for (const w of words) {
-      if (itemNorm.includes(w)) score++;
-    }
-    if (score > bestScore) {
-      bestScore = score;
-      bestEntry = item;
+
+    if (bestEntry && bestScore >= Math.min(2, words.length)) {
+      return toMetaFromDbEntry(bestEntry, clean);
     }
   }
 
-  if (bestEntry && bestScore >= Math.min(2, words.length)) {
-    return {
-      id: bestEntry.id,
-      name: clean,
-      primaryMuscles: bestEntry.p || [],
-      secondaryMuscles: bestEntry.s || [],
-      equipment: bestEntry.eq,
-      instructions: bestEntry.inst || [],
-      images: [
-        `${CDN_BASE}/${bestEntry.id}/0.jpg`,
-        `${CDN_BASE}/${bestEntry.id}/1.jpg`,
-      ],
-    };
-  }
-
-  // Fallback
+  // 5. Studio 2-frame archetype fallback (so custom exercises always animate smoothly too!)
   return getFallbackMeta(clean, fallbackMuscle);
+}
+
+function getArchetypeImagesForMuscle(muscle: string, name: string): [string, string] {
+  const m = muscle.toLowerCase();
+  const n = name.toLowerCase().replace(/ё/g, 'е');
+
+  if (
+    n.includes('растяж') ||
+    n.includes('мобильн') ||
+    n.includes('размин') ||
+    n.includes('stretch') ||
+    n.includes('mobility')
+  ) {
+    return [
+      '/exercises/custom/mobility_flow/0.jpg',
+      '/exercises/custom/mobility_flow/1.jpg',
+    ];
+  }
+
+  if (
+    n.includes('мостик') ||
+    n.includes('ягодич') ||
+    n.includes('hip thrust') ||
+    n.includes('glute bridge')
+  ) {
+    return [
+      '/exercises/custom/hip_thrust/0.jpg',
+      '/exercises/custom/hip_thrust/1.jpg',
+    ];
+  }
+
+  if (
+    m.includes('back') ||
+    m.includes('lat') ||
+    m.includes('trap') ||
+    m.includes('bicep') ||
+    n.includes('тяга') ||
+    n.includes('подтяг') ||
+    n.includes('бицепс') ||
+    n.includes('row') ||
+    n.includes('pull')
+  ) {
+    return [
+      '/exercises/custom/archetype_upper_pull/0.jpg',
+      '/exercises/custom/archetype_upper_pull/1.jpg',
+    ];
+  }
+
+  if (
+    m.includes('quad') ||
+    m.includes('leg') ||
+    m.includes('hamstring') ||
+    m.includes('glute') ||
+    m.includes('calf') ||
+    m.includes('calves') ||
+    n.includes('присед') ||
+    n.includes('ног') ||
+    n.includes('выпад') ||
+    n.includes('икр')
+  ) {
+    return [
+      '/exercises/custom/archetype_lower_body/0.jpg',
+      '/exercises/custom/archetype_lower_body/1.jpg',
+    ];
+  }
+
+  if (
+    m.includes('core') ||
+    m.includes('abs') ||
+    m.includes('abdom') ||
+    m.includes('cardio') ||
+    m.includes('full_body') ||
+    m.includes('full body') ||
+    n.includes('пресс') ||
+    n.includes('кор') ||
+    n.includes('планк') ||
+    n.includes('кардио')
+  ) {
+    return [
+      '/exercises/custom/archetype_core_cardio/0.jpg',
+      '/exercises/custom/archetype_core_cardio/1.jpg',
+    ];
+  }
+
+  return [
+    '/exercises/custom/archetype_upper_push/0.jpg',
+    '/exercises/custom/archetype_upper_push/1.jpg',
+  ];
 }
 
 function getFallbackMeta(name: string, fallbackMuscle?: string): ExerciseMeta {
   const guessedMuscle = fallbackMuscle || guessMuscleFromName(name);
+  const [img0, img1] = getArchetypeImagesForMuscle(guessedMuscle, name);
   return {
-    id: `custom_${name.toLowerCase().replace(/\s+/g, '_')}`,
+    id: `custom_${normalizeExerciseKey(name).replace(/\s+/g, '_')}`,
     name: name,
     primaryMuscles: [guessedMuscle],
     secondaryMuscles: [],
@@ -16013,22 +16527,127 @@ function getFallbackMeta(name: string, fallbackMuscle?: string): ExerciseMeta {
     instructions: [
       'Maintain controlled tempo with a full range of motion.',
       'Engage target muscle group throughout the entire repetition.',
-      'Breathe out during exertion and inhale on return.'
+      'Breathe out during exertion and inhale on return.',
     ],
-    images: [],
+    images: [img0, img1],
   };
 }
 
 export function guessMuscleFromName(name: string): string {
-  const lower = name.toLowerCase();
-  if (lower.includes('press') && (lower.includes('bench') || lower.includes('chest') || lower.includes('incline') || lower.includes('fly'))) return 'Chest';
-  if (lower.includes('squat') || lower.includes('leg press') || lower.includes('quad') || lower.includes('lunge')) return 'Quads';
-  if (lower.includes('deadlift') || (lower.includes('curl') && lower.includes('leg')) || lower.includes('hamstring') || lower.includes('rdl')) return 'Hamstrings';
-  if (lower.includes('pull') || lower.includes('lat') || lower.includes('row') || lower.includes('chin')) return 'Back';
-  if (lower.includes('shoulder') || lower.includes('military') || lower.includes('overhead') || lower.includes('lateral raise') || lower.includes('deltoid') || lower.includes('arnold')) return 'Shoulders';
-  if (lower.includes('bicep') || (lower.includes('curl') && !lower.includes('leg'))) return 'Biceps';
-  if (lower.includes('tricep') || lower.includes('pushdown') || lower.includes('skull') || lower.includes('dip')) return 'Triceps';
-  if (lower.includes('calf') || lower.includes('calves')) return 'Calves';
-  if (lower.includes('abs') || lower.includes('core') || lower.includes('crunch') || lower.includes('plank')) return 'Abs';
+  const lower = name.toLowerCase().replace(/ё/g, 'е');
+  if (
+    (lower.includes('press') &&
+      (lower.includes('bench') ||
+        lower.includes('chest') ||
+        lower.includes('incline') ||
+        lower.includes('fly'))) ||
+    lower.includes('груд') ||
+    lower.includes('жим лежа') ||
+    lower.includes('бабочк') ||
+    lower.includes('кроссовер') ||
+    lower.includes('ko\'krak') ||
+    lower.includes('kokrak')
+  )
+    return 'Chest';
+  if (
+    lower.includes('squat') ||
+    lower.includes('leg press') ||
+    lower.includes('quad') ||
+    lower.includes('lunge') ||
+    lower.includes('присед') ||
+    lower.includes('выпад') ||
+    lower.includes('жим ног') ||
+    lower.includes('квадрицепс') ||
+    lower.includes('oyoq')
+  )
+    return 'Quads';
+  if (
+    lower.includes('deadlift') ||
+    (lower.includes('curl') && lower.includes('leg')) ||
+    lower.includes('hamstring') ||
+    lower.includes('rdl') ||
+    lower.includes('румынск') ||
+    lower.includes('бицепс бедр') ||
+    lower.includes('ягодиц') ||
+    lower.includes('мостик')
+  )
+    return 'Hamstrings';
+  if (
+    lower.includes('pull') ||
+    lower.includes('lat') ||
+    lower.includes('row') ||
+    lower.includes('chin') ||
+    lower.includes('спин') ||
+    lower.includes('широчайш') ||
+    lower.includes('тяга') ||
+    lower.includes('подтяг') ||
+    lower.includes('turnik')
+  )
+    return 'Back';
+  if (
+    lower.includes('shoulder') ||
+    lower.includes('military') ||
+    lower.includes('overhead') ||
+    lower.includes('lateral raise') ||
+    lower.includes('deltoid') ||
+    lower.includes('arnold') ||
+    lower.includes('плеч') ||
+    lower.includes('дельт') ||
+    lower.includes('махи') ||
+    lower.includes('армейск') ||
+    lower.includes('yelka')
+  )
+    return 'Shoulders';
+  if (
+    lower.includes('bicep') ||
+    (lower.includes('curl') && !lower.includes('leg')) ||
+    lower.includes('бицепс') ||
+    lower.includes('молотк') ||
+    lower.includes('скотт') ||
+    lower.includes('biseps')
+  )
+    return 'Biceps';
+  if (
+    lower.includes('tricep') ||
+    lower.includes('pushdown') ||
+    lower.includes('skull') ||
+    lower.includes('dip') ||
+    lower.includes('трицепс') ||
+    lower.includes('французск') ||
+    lower.includes('брусь') ||
+    lower.includes('triseps')
+  )
+    return 'Triceps';
+  if (
+    lower.includes('calf') ||
+    lower.includes('calves') ||
+    lower.includes('икр') ||
+    lower.includes('носки') ||
+    lower.includes('голен')
+  )
+    return 'Calves';
+  if (
+    lower.includes('abs') ||
+    lower.includes('core') ||
+    lower.includes('crunch') ||
+    lower.includes('plank') ||
+    lower.includes('пресс') ||
+    lower.includes('планк') ||
+    lower.includes('скручиван')
+  )
+    return 'Abs';
+  if (
+    lower.includes('run') ||
+    lower.includes('treadmill') ||
+    lower.includes('bike') ||
+    lower.includes('cardio') ||
+    lower.includes('бег') ||
+    lower.includes('дорожк') ||
+    lower.includes('вело') ||
+    lower.includes('кардио') ||
+    lower.includes('скакалк') ||
+    lower.includes('yugurish')
+  )
+    return 'Cardio';
   return 'Full Body';
 }

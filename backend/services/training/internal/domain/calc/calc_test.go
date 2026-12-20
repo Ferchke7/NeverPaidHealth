@@ -19,13 +19,14 @@ type GoldenVectors struct {
 		Description    string   `json:"description"`
 	} `json:"e1rm"`
 	Volume []struct {
-		Description      string `json:"description"`
+		Description      string  `json:"description"`
 		ExpectedVolumeKg float64 `json:"expected_volume_kg"`
 		Sets             []struct {
-			WeightKg  float64 `json:"weight_kg"`
-			Reps      int     `json:"reps"`
-			Type      string  `json:"type"`
-			Completed bool    `json:"completed"`
+			WeightKg        float64 `json:"weight_kg"`
+			Reps            int     `json:"reps"`
+			Type            string  `json:"type"`
+			Completed       bool    `json:"completed"`
+			MeasurementType string  `json:"measurement_type"`
 		} `json:"sets"`
 	} `json:"volume"`
 }
@@ -92,10 +93,11 @@ func TestCalc_Volume_GoldenVectors(t *testing.T) {
 				r, _ := measure.NewReps(s.Reps)
 				st, _ := measure.NewSetType(s.Type)
 				sets = append(sets, calc.SetCalculationInput{
-					Weight:    w,
-					Reps:      r,
-					SetType:   st,
-					Completed: s.Completed,
+					Weight:          w,
+					Reps:            r,
+					SetType:         st,
+					Completed:       s.Completed,
+					MeasurementType: s.MeasurementType,
 				})
 			}
 
@@ -104,5 +106,34 @@ func TestCalc_Volume_GoldenVectors(t *testing.T) {
 				t.Errorf("expected total volume %f kg, got %f kg", tc.ExpectedVolumeKg, vol.Kg())
 			}
 		})
+	}
+}
+
+func TestCalc_CardioAndDuration_ExcludedFromVolumeAndE1RM(t *testing.T) {
+	w20, _ := measure.NewWeightKg(20.0)
+	w0, _ := measure.NewWeightKg(0.0)
+	r8, _ := measure.NewReps(8)
+	r300, _ := measure.NewReps(300)
+	normal, _ := measure.NewSetType("normal")
+
+	// Cardio/duration sets must return nil e1RM even with positive weight/reps
+	for _, mt := range []string{"duration", "distance_duration", "cardio", "distance_time", "time"} {
+		if got := calc.CalculateE1RMForType(mt, w20, r8); got != nil {
+			t.Errorf("expected nil e1RM for measurement_type=%s, got %v", mt, got.Kg())
+		}
+	}
+	// Unweighted 0 kg set must return nil e1RM
+	if got := calc.CalculateE1RM(w0, r8); got != nil {
+		t.Errorf("expected nil e1RM for 0 kg bodyweight set, got %v", got.Kg())
+	}
+
+	// Only strength sets contribute to total_volume_kg
+	vol := calc.CalculateTotalVolume([]calc.SetCalculationInput{
+		{Weight: w20, Reps: r8, SetType: normal, Completed: true, MeasurementType: "bodyweight_reps"},
+		{Weight: w20, Reps: r300, SetType: normal, Completed: true, MeasurementType: "distance_duration"},
+		{Weight: w20, Reps: r300, SetType: normal, Completed: true, MeasurementType: "duration"},
+	})
+	if math.Abs(vol.Kg()-160.0) > 0.05 {
+		t.Errorf("expected 160.0 kg strength-only volume, got %f kg", vol.Kg())
 	}
 }

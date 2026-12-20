@@ -38,16 +38,16 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
     const activeError = errorMessage || error;
 
     const sizeStyles = {
-      sm: 'h-9 px-3 text-[13px]',
-      md: 'h-11 px-3.5 text-[14px]',
-      lg: 'h-12 px-4 text-[15px]',
+      sm: 'h-11 min-h-[44px] px-3 text-[13.5px]',
+      md: 'h-11 min-h-[44px] px-3.5 text-[14px]',
+      lg: 'h-12 min-h-[48px] px-4 text-[15px]',
     }[size];
 
     const variantStyles = {
-      flat: 'bg-[var(--bg-well)] border border-[var(--border-subtle)] focus-within:border-[#7C3AED] focus-within:bg-[var(--bg-surface)]',
+      flat: 'bg-[var(--bg-well)] border border-[var(--border-subtle)] focus-within:border-[var(--accent-primary)] focus-within:bg-[var(--bg-surface)]',
       bordered:
-        'bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus-within:border-[#7C3AED] focus-within:ring-2 focus-within:ring-[#7C3AED]/15',
-      underlined: 'bg-transparent border-b border-[var(--border-subtle)] rounded-none px-0 focus-within:border-[#7C3AED]',
+        'bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus-within:border-[var(--accent-primary)]',
+      underlined: 'bg-transparent border-b border-[var(--border-subtle)] rounded-none px-0 focus-within:border-[var(--accent-primary)]',
     }[variant];
 
     return (
@@ -59,10 +59,10 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
         )}
 
         <div
-          className={`flex items-center transition-all duration-150 ${
-            variant !== 'underlined' ? 'rounded-[14px]' : ''
+          className={`flex items-center transition-colors duration-150 ${
+            variant !== 'underlined' ? 'rounded-[12px]' : ''
           } ${variantStyles} ${
-            isError ? 'border-rose-400 focus-within:border-rose-500 focus-within:ring-rose-500/20' : ''
+            isError ? 'border-[var(--status-err)] focus-within:border-[var(--status-err)]' : ''
           } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
         >
           {startContent && (
@@ -82,18 +82,18 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
           />
 
           {endContent && (
-            <div className="pr-3.5 pl-1 text-[#8F8AA8] flex items-center shrink-0 font-normal">
+            <div className="pr-3.5 pl-1 text-[var(--text-secondary)] flex items-center shrink-0 font-normal">
               {endContent}
             </div>
           )}
         </div>
 
         {description && !activeError && (
-          <p id={messageId} className="text-[12px] text-[#5A5575] leading-tight">{description}</p>
+          <p id={messageId} className="text-[12px] text-[var(--text-secondary)] leading-tight">{description}</p>
         )}
 
         {activeError && (
-          <p id={messageId} className="text-xs text-rose-600 font-medium flex items-center gap-1">
+          <p id={messageId} className="text-xs text-[var(--status-err)] font-medium flex items-center gap-1">
             <span>{activeError}</span>
           </p>
         )}
@@ -136,9 +136,9 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
     const activeError = errorMessage || error;
 
     const variantStyles = {
-      flat: 'bg-[var(--bg-well)] border border-[var(--border-subtle)] focus:border-[#7C3AED] focus:bg-[var(--bg-surface)]',
+      flat: 'bg-[var(--bg-well)] border border-[var(--border-subtle)] focus:border-[var(--accent-primary)] focus:bg-[var(--bg-surface)]',
       bordered:
-        'bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[#7C3AED] focus:ring-2 focus:ring-[#7C3AED]/15',
+        'bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[var(--accent-primary)]',
     }[variant];
 
     return (
@@ -155,18 +155,18 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
           aria-describedby={activeError || description ? messageId : props['aria-describedby']}
           ref={ref}
           disabled={disabled}
-          className={`w-full rounded-[14px] p-3.5 text-[14px] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none font-normal transition-all duration-150 resize-none ${variantStyles} ${
-            isError ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/20' : ''
+          className={`w-full rounded-[12px] p-3.5 text-[14px] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none font-normal transition-colors duration-150 resize-none ${variantStyles} ${
+            isError ? 'border-[var(--status-err)] focus:border-[var(--status-err)]' : ''
           } ${disabled ? 'opacity-50 cursor-not-allowed' : ''} ${className}`}
           {...props}
         />
 
         {description && !activeError && (
-          <p id={messageId} className="text-[12px] text-[#5A5575] leading-tight">{description}</p>
+          <p id={messageId} className="text-[12px] text-[var(--text-secondary)] leading-tight">{description}</p>
         )}
 
         {activeError && (
-          <p id={messageId} className="text-xs text-rose-600 font-medium flex items-center gap-1">
+          <p id={messageId} className="text-xs text-[var(--status-err)] font-medium flex items-center gap-1">
             <span>{activeError}</span>
           </p>
         )}

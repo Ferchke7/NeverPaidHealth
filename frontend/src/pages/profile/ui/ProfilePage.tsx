@@ -1,150 +1,128 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState } from 'react';
 import {
-  Dumbbell,
-  Trophy,
-  Flame,
   Download,
   LogOut,
-  Save,
   CheckCircle2,
-  ThumbsUp,
   MessageSquare,
-  Plus,
   Shield,
-  ArrowRight,
+  ChevronRight,
+  Clock,
+  Scale,
+  Target,
+  Dumbbell,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/entities/user/model/authStore.ts';
 import { apiClient } from '@/shared/api/client.ts';
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/shared/ui';
-import { Button } from '@/shared/ui';
-import { Input } from '@/shared/ui';
-import { Switch } from '@/shared/ui';
+import { Card, Badge, Button, Input, Switch, Modal } from '@/shared/ui';
 import { UserAvatar } from '@/entities/user/ui/UserAvatar.tsx';
 import { LanguageSwitchToggle } from '@/features/switch-language/ui/LanguageSwitchToggle.tsx';
 import { ThemeToggle } from '@/features/switch-theme/ui/ThemeToggle.tsx';
 import { PWAInstallButton } from '@/features/pwa-install/ui/PWAInstallButton.tsx';
 import { FeedbackModal } from '@/features/feedback/ui/FeedbackModal.tsx';
+import { formatDuration } from '@/shared/lib/dates.ts';
 import { useTranslation } from '@/shared/lib/i18n/i18n.ts';
+import { usePageSEO } from '@/shared/lib/seo/usePageSEO.ts';
 
 interface ProfilePageProps {
   onNavigateToBody?: () => void;
 }
 
+const BAR_WEIGHT_STORAGE_KEY = 'np_user_bar_weight_kg';
+
 export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigateToBody }) => {
+  usePageSEO({ pageKey: 'profile', canonicalPath: '/profile' });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
+  const authProvider = useAuthStore((s) => s.authProvider);
   const logout = useAuthStore((s) => s.logout);
   const setUnitPreference = useAuthStore((s) => s.setUnitPreference);
   const updateUserStats = useAuthStore((s) => s.updateUserStats);
-  const { t, language } = useTranslation();
+  const { t } = useTranslation();
 
+  // Modal states for clean grouped rows
+  const [activeSheet, setActiveSheet] = useState<
+    'units' | 'timer' | 'goals' | null
+  >(null);
+  const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [saveSuccess, setSaveSuccess] = useState(false);
+
+  // Editable profile & preferences state (NO fake 75kg / 180cm / 26 defaults!)
   const [displayName, setDisplayName] = useState(user?.display_name || '');
-  const [unitPref, setUnitPref] = useState<'kg' | 'lb'>(user?.unit_preference || 'kg');
+  const [unitPref, setUnitPref] = useState<'kg' | 'lb'>(
+    user?.unit_preference || 'kg'
+  );
+  const [barWeightKg, setBarWeightKg] = useState<number>(() => {
+    const parsed = Number(localStorage.getItem(BAR_WEIGHT_STORAGE_KEY));
+    return parsed === 15 || parsed === 10 ? parsed : 20;
+  });
   const [defaultRestSecs, setDefaultRestSecs] = useState<number>(() => {
     return Number(localStorage.getItem('np_default_rest_secs') || '90');
   });
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
     return localStorage.getItem('np_sound_enabled') !== 'false';
   });
+
   const [profileTargetCalories, setProfileTargetCalories] = useState<string>(() => {
-    return String(
-      user?.target_calories || localStorage.getItem('np_nutrition_target_calories') || '2500'
-    );
+    const val =
+      user?.calorie_target ||
+      user?.target_calories ||
+      localStorage.getItem('np_nutrition_target_calories') ||
+      '';
+    return val ? String(val) : '';
   });
   const [profileTargetProtein, setProfileTargetProtein] = useState<string>(() => {
-    return String(
-      user?.target_protein_g || localStorage.getItem('np_nutrition_target_protein_g') || '170'
-    );
+    const val =
+      user?.protein_target_g ||
+      user?.target_protein_g ||
+      localStorage.getItem('np_nutrition_target_protein_g') ||
+      '';
+    return val ? String(val) : '';
   });
   const [profileTargetCarbs, setProfileTargetCarbs] = useState<string>(() => {
-    return String(
-      user?.target_carbs_g || localStorage.getItem('np_nutrition_target_carbs_g') || '280'
-    );
+    const val =
+      user?.carbs_target_g ||
+      user?.target_carbs_g ||
+      localStorage.getItem('np_nutrition_target_carbs_g') ||
+      '';
+    return val ? String(val) : '';
   });
   const [profileTargetFat, setProfileTargetFat] = useState<string>(() => {
-    return String(
-      user?.target_fat_g || localStorage.getItem('np_nutrition_target_fat_g') || '70'
-    );
+    const val =
+      user?.fat_target_g ||
+      user?.target_fat_g ||
+      localStorage.getItem('np_nutrition_target_fat_g') ||
+      '';
+    return val ? String(val) : '';
+  });
+  const [waterGoalInput, setWaterGoalInput] = useState<string>(() => {
+    const val =
+      user?.water_goal_ml ||
+      localStorage.getItem('np_nutrition_target_water_ml') ||
+      '2500';
+    return String(val);
   });
   const [targetWeightKgInput, setTargetWeightKgInput] = useState<string>(() => {
-    const val = user?.target_weight_kg || localStorage.getItem('np_target_weight_kg') || '';
+    const val =
+      user?.target_weight_kg || localStorage.getItem('np_target_weight_kg') || '';
     return val ? String(val) : '';
   });
   const [heightCmInput, setHeightCmInput] = useState<string>(() => {
-    const val = user?.height_cm || localStorage.getItem('np_saved_height_cm') || '';
+    const val =
+      user?.height_cm || localStorage.getItem('np_saved_height_cm') || '';
     return val ? String(val) : '';
   });
   const [ageYearsInput, setAgeYearsInput] = useState<string>(() => {
+    if (user?.age && user.age > 0) return String(user.age);
     if (user?.birth_year) {
       return String(Math.max(12, new Date().getFullYear() - user.birth_year));
     }
     return localStorage.getItem('np_age_years') || '';
   });
-  const [saveSuccess, setSaveSuccess] = useState(false);
-  const [confirmSignOut, setConfirmSignOut] = useState(false);
 
-  const labels = useMemo(() => {
-    if (language === 'ru') {
-      return {
-        joined: 'С нами с',
-        signOut: 'Выйти',
-        completedWorkouts: 'Тренировки',
-        totalVolume: 'Общий тоннаж',
-        personalRecords: 'Рекорды (PR)',
-        displayNameLabel: 'Имя',
-        displayNamePlaceholder: 'Ваше имя или никнейм',
-        metricKg: 'Метрическая (KG)',
-        imperialLb: 'Имперская (LB)',
-        soundLabel: 'Звук таймера отдыха',
-        soundDesc: 'Звуковой сигнал по окончании отдыха между подходами',
-        savedMsg: 'Сохранено!',
-        exportTitle: 'JSON-экспорт тренировок',
-        exportDesc: 'Скачать историю тренировок, подходов и личных рекордов.',
-        exportBtn: 'Скачать JSON',
-      };
-    }
-    if (language === 'uz') {
-      return {
-        joined: 'Ro‘yxatdan o‘tgan:',
-        signOut: 'Chiqish',
-        completedWorkouts: 'Mashg‘ulotlar',
-        totalVolume: 'Umumiy tonnaj',
-        personalRecords: 'Rekordlar (PR)',
-        displayNameLabel: 'Ismingiz',
-        displayNamePlaceholder: 'Ism yoki taxallus',
-        metricKg: 'Metrik (KG)',
-        imperialLb: 'Imperial (LB)',
-        soundLabel: 'Dam olish taymeri ovozi',
-        soundDesc: 'Taymer tugaganda ovozli signal chalish',
-        savedMsg: 'Saqlandi!',
-        exportTitle: 'Ma’lumotlarni eksport qilish (JSON)',
-        exportDesc: 'Barcha mashg‘ulotlar va rekordlarni JSON formatda yuklash.',
-        exportBtn: 'JSON yuklab olish',
-      };
-    }
-    return {
-      joined: 'Joined',
-      signOut: 'Sign Out',
-      completedWorkouts: 'Workouts',
-      totalVolume: 'Total Volume',
-      personalRecords: 'Personal Records',
-      displayNameLabel: 'Display Name',
-      displayNamePlaceholder: 'Your athlete name',
-      metricKg: 'Metric (KG)',
-      imperialLb: 'Imperial (LB)',
-      soundLabel: 'Rest Timer Sound',
-      soundDesc: 'Play audio chime when rest countdown finishes',
-      savedMsg: 'Settings Saved!',
-      exportTitle: 'Workout JSON Export',
-      exportDesc: 'Download your complete workout logs, sets, and personal records.',
-      exportBtn: 'Export JSON',
-    };
-  }, [language]);
-
-  // Summary queries (aligned with workouts / progress / nutrition cache keys)
   const { data: workoutsData } = useQuery<{ items: any[] }>({
     queryKey: ['workouts'],
     queryFn: () => apiClient.get('/workouts?limit=100'),
@@ -155,106 +133,96 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigateToBody }) =>
     queryFn: () => apiClient.get('/progress/records'),
   });
 
-  const totalWorkouts = workoutsData?.items?.length || 0;
-  const totalVolumeKg = (workoutsData?.items || []).reduce(
-    (acc, w) => acc + (w.total_volume_kg || 0),
-    0
-  );
-  const totalPRs = (recordsData || []).reduce(
-    (acc, group) => acc + (group.records?.length || 1),
-    0
-  );
-
-  const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
-
-  const { data: platformStats } = useQuery<{
-    total_workouts: number;
-    total_tonnage_kg: number;
-    total_programs: number;
-    total_installs: number;
-    total_feedbacks: number;
-    total_reviews: number;
-    active_athletes_30d: number;
-  }>({
-    queryKey: ['platform', 'stats'],
-    queryFn: () => apiClient.get('/platform/stats'),
-  });
-
-  const { data: rawFeedbacks = [], refetch: refetchFeedbacks } = useQuery<any[]>({
-    queryKey: ['feedback'],
-    queryFn: () => apiClient.get('/feedback'),
-  });
-  const feedbacks = Array.isArray(rawFeedbacks) ? rawFeedbacks : [];
-
-  const upvoteMutation = useMutation({
-    mutationFn: (feedbackId: string) => apiClient.post(`/feedback/${feedbackId}/upvote`),
-    onSuccess: () => {
-      void refetchFeedbacks();
-    },
-  });
-
   const updateUnitMutation = useMutation({
-    mutationFn: (unit: 'kg' | 'lb') =>
-      apiClient.put('/profile/unit-preference', { unit_preference: unit }),
-    onSuccess: (_, unit) => {
+    mutationFn: async (unit: 'kg' | 'lb') => {
       setUnitPreference(unit);
+      return apiClient.put('/profile/unit-preference', { unit_preference: unit });
+    },
+    onSuccess: () => {
       void queryClient.invalidateQueries();
     },
   });
 
-  const handleSaveSettings = (e: React.FormEvent) => {
-    e.preventDefault();
-    localStorage.setItem('np_default_rest_secs', defaultRestSecs.toString());
-    localStorage.setItem('np_sound_enabled', soundEnabled.toString());
+  // Wire PUT /profile/me so athlete metrics & macro goals persist to PostgreSQL!
+  const saveProfileMutation = useMutation({
+    mutationFn: async () => {
+      const parsedCal = parseInt(profileTargetCalories, 10) || undefined;
+      const parsedP = parseFloat(profileTargetProtein.replace(',', '.')) || undefined;
+      const parsedC = parseFloat(profileTargetCarbs.replace(',', '.')) || undefined;
+      const parsedF = parseFloat(profileTargetFat.replace(',', '.')) || undefined;
+      const parsedWater = parseInt(waterGoalInput, 10) || 2500;
+      const parsedTargetWeight =
+        parseFloat(targetWeightKgInput.replace(',', '.')) || undefined;
+      const parsedHeight = parseFloat(heightCmInput.replace(',', '.')) || undefined;
+      const parsedAge = parseInt(ageYearsInput, 10) || undefined;
 
-    const parsedCal = parseInt(profileTargetCalories, 10) || 2500;
-    const parsedP = parseFloat(profileTargetProtein) || 170;
-    const parsedC = parseFloat(profileTargetCarbs) || 280;
-    const parsedF = parseFloat(profileTargetFat) || 70;
-    const parsedTargetWeight = parseFloat(targetWeightKgInput);
-    const parsedHeight = parseFloat(heightCmInput);
-    const parsedAge = parseInt(ageYearsInput, 10);
+      if (parsedCal) {
+        localStorage.setItem('np_nutrition_target_calories', String(parsedCal));
+      }
+      if (parsedP !== undefined) {
+        localStorage.setItem('np_nutrition_target_protein_g', String(parsedP));
+      }
+      if (parsedC !== undefined) {
+        localStorage.setItem('np_nutrition_target_carbs_g', String(parsedC));
+      }
+      if (parsedF !== undefined) {
+        localStorage.setItem('np_nutrition_target_fat_g', String(parsedF));
+      }
+      localStorage.setItem('np_nutrition_target_water_ml', String(parsedWater));
 
-    localStorage.setItem('np_nutrition_target_calories', parsedCal.toString());
-    localStorage.setItem('np_nutrition_target_protein_g', parsedP.toString());
-    localStorage.setItem('np_nutrition_target_carbs_g', parsedC.toString());
-    localStorage.setItem('np_nutrition_target_fat_g', parsedF.toString());
+      if (parsedTargetWeight) {
+        localStorage.setItem('np_target_weight_kg', String(parsedTargetWeight));
+      }
+      if (parsedHeight) {
+        localStorage.setItem('np_saved_height_cm', String(parsedHeight));
+      }
+      if (parsedAge) {
+        localStorage.setItem('np_age_years', String(parsedAge));
+      }
 
-    if (!isNaN(parsedTargetWeight) && parsedTargetWeight > 0) {
-      localStorage.setItem('np_target_weight_kg', parsedTargetWeight.toString());
-    }
-    if (!isNaN(parsedHeight) && parsedHeight > 0) {
-      localStorage.setItem('np_saved_height_cm', parsedHeight.toString());
-    }
-    if (!isNaN(parsedAge) && parsedAge > 0) {
-      localStorage.setItem('np_age_years', parsedAge.toString());
-    }
+      const payload = {
+        display_name: displayName.trim() || user?.display_name || undefined,
+        height_cm: parsedHeight,
+        age: parsedAge,
+        target_weight_kg: parsedTargetWeight,
+        calorie_target: parsedCal,
+        protein_target_g: parsedP,
+        carbs_target_g: parsedC,
+        fat_target_g: parsedF,
+        water_goal_ml: parsedWater,
+      };
 
-    updateUserStats({
-      display_name: displayName,
-      target_calories: parsedCal,
-      target_protein_g: parsedP,
-      target_carbs_g: parsedC,
-      target_fat_g: parsedF,
-      ...(!isNaN(parsedTargetWeight) && parsedTargetWeight > 0
-        ? { target_weight_kg: parsedTargetWeight }
-        : {}),
-      ...(!isNaN(parsedHeight) && parsedHeight > 0 ? { height_cm: parsedHeight } : {}),
-      ...(!isNaN(parsedAge) && parsedAge > 0
-        ? { birth_year: new Date().getFullYear() - parsedAge }
-        : {}),
-    });
+      try {
+        await apiClient.put('/profile/me', payload);
+      } catch {
+        // Offline local update still preserved
+      }
 
-    void queryClient.invalidateQueries({ queryKey: ['nutrition'] });
-    void queryClient.invalidateQueries({ queryKey: ['body-trend'] });
-
-    if (unitPref !== user?.unit_preference) {
-      updateUnitMutation.mutate(unitPref);
-    }
-
-    setSaveSuccess(true);
-    setTimeout(() => setSaveSuccess(false), 3000);
-  };
+      updateUserStats({
+        display_name: displayName.trim() || user?.display_name || '',
+        height_cm: parsedHeight ?? user?.height_cm,
+        age: parsedAge ?? user?.age,
+        target_weight_kg: parsedTargetWeight ?? user?.target_weight_kg,
+        calorie_target: parsedCal ?? user?.calorie_target,
+        target_calories: parsedCal ?? user?.target_calories,
+        protein_target_g: parsedP ?? user?.protein_target_g,
+        target_protein_g: parsedP ?? user?.target_protein_g,
+        carbs_target_g: parsedC ?? user?.carbs_target_g,
+        target_carbs_g: parsedC ?? user?.target_carbs_g,
+        fat_target_g: parsedF ?? user?.fat_target_g,
+        target_fat_g: parsedF ?? user?.target_fat_g,
+        water_goal_ml: parsedWater,
+      });
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['nutrition'] });
+      void queryClient.invalidateQueries({ queryKey: ['body-trend'] });
+      void queryClient.invalidateQueries({ queryKey: ['coach-insights'] });
+      setActiveSheet(null);
+      setSaveSuccess(true);
+      setTimeout(() => setSaveSuccess(false), 2500);
+    },
+  });
 
   const handleExportData = () => {
     const exportObject = {
@@ -277,523 +245,543 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigateToBody }) =>
     downloadAnchor.remove();
   };
 
-  const macroP = parseFloat(profileTargetProtein) || 0;
-  const macroC = parseFloat(profileTargetCarbs) || 0;
-  const macroF = parseFloat(profileTargetFat) || 0;
+  const macroP = parseFloat(profileTargetProtein.replace(',', '.')) || 0;
+  const macroC = parseFloat(profileTargetCarbs.replace(',', '.')) || 0;
+  const macroF = parseFloat(profileTargetFat.replace(',', '.')) || 0;
   const formulaKcal = Math.round(macroP * 4 + macroC * 4 + macroF * 9);
 
+  const isGoogleUser =
+    authProvider === 'google' || user?.auth_provider === 'google';
+
   return (
-    <div className="space-y-6">
-      {/* 1. Royal Violet Profile Hero + Overlapping Floating 3-Col Athlete Stats (Figma Screen 10/16) */}
-      <div>
-        <div className="royal-hero-gradient rounded-[28px] p-5 sm:p-6 pb-14 text-white shadow-lg">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-4 min-w-0">
-              <UserAvatar
-                user={user}
-                size="lg"
-                className="w-16 h-16 text-xl shrink-0 ring-2 ring-white/30"
-              />
-              <div className="min-w-0">
-                <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight truncate">
-                  {displayName || user?.display_name || 'duda.uz'}
-                </h1>
-                <p className="text-sm text-[#DDD6FE] truncate mt-0.5">{user?.email || t('profile.subtitle')}</p>
-                <div className="flex flex-wrap items-center gap-2 mt-2">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/15 border border-white/25 text-[11px] font-semibold text-white">
-                    <Shield className="w-3 h-3 text-[#34D399]" />
-                    {t('profile.googleAuth')}
-                  </span>
-                  {user?.created_at && (
-                    <span className="text-[11px] font-mono tabular-nums text-[#DDD6FE]">
-                      {labels.joined} {new Date(user.created_at).getFullYear()}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+    <div className="space-y-4">
+      {/* Page Title */}
+      <header className="flex items-center justify-between gap-2">
+        <h1 className="text-[22px] sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)] truncate">
+          {t('profile.title')}
+        </h1>
 
-        {/* Floating Athlete KPI Summary Dock */}
-        <div className="-mt-8 mx-2 sm:mx-4 bg-white border border-[#ECEAF6] rounded-[22px] p-4 royal-float-shadow grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[#ECEAF6] gap-3 sm:gap-0">
-          <div className="sm:px-4 flex items-center gap-3.5">
-            <div className="w-10 h-10 rounded-[12px] bg-[#F0EFFE] border border-[#DDD6FE] flex items-center justify-center text-[#6D28D9] shrink-0">
-              <Dumbbell className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-2xl font-extrabold font-mono tabular-nums text-[#1E1B4B]">
-                {totalWorkouts}
-              </div>
-              <div className="text-xs text-[#6B7280]">{labels.completedWorkouts}</div>
-            </div>
-          </div>
+        {saveSuccess && (
+          <Badge variant="success" size="md">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>{t('profile.savedSuccess')}</span>
+          </Badge>
+        )}
+      </header>
 
-          <div className="sm:px-4 pt-3 sm:pt-0 flex items-center gap-3.5">
-            <div className="w-10 h-10 rounded-[12px] bg-[#ECFEFF] border border-[#A5F3FC] flex items-center justify-center text-[#0891B2] shrink-0">
-              <Flame className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-2xl font-extrabold font-mono tabular-nums text-[#6D28D9]">
-                {(totalVolumeKg / 1000).toFixed(1)} t
-              </div>
-              <div className="text-xs text-[#6B7280]">{labels.totalVolume}</div>
-            </div>
-          </div>
-
-          <div className="sm:px-4 pt-3 sm:pt-0 flex items-center gap-3.5">
-            <div className="w-10 h-10 rounded-[12px] bg-[#ECFDF5] border border-[#A7F3D0] flex items-center justify-center text-[#059669] shrink-0">
-              <Trophy className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-2xl font-extrabold font-mono tabular-nums text-[#1E1B4B]">
-                {totalPRs}
-              </div>
-              <div className="text-xs text-[#6B7280]">{labels.personalRecords}</div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Preferences Form: Account + Workouts + Nutrition/Body Targets */}
-      <form onSubmit={handleSaveSettings} className="space-y-4">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-          {/* Card A: Account */}
-          <Card className="p-4 sm:p-5 bg-white border-[#ECEAF6] royal-card-shadow space-y-4">
-            <CardHeader className="pb-3 border-b border-[#ECEAF6] mb-0">
-              <CardTitle className="text-base text-[#1E1B4B]">{t('profile.accountCard')}</CardTitle>
-            </CardHeader>
-
-            <CardContent className="space-y-4">
-              <div className="flex flex-wrap items-center gap-3.5 p-3 rounded-[14px] bg-[#F8F7FC] border border-[#ECEAF6]">
-                <UserAvatar user={user} size="lg" className="w-14 h-14 text-xl shrink-0" />
-                <div className="flex-1 min-w-0">
-                  <div className="text-base font-bold text-[#1E1B4B] truncate">
-                    {displayName || user?.display_name || 'duda.uz'}
-                  </div>
-                  <div className="text-xs text-[#6B7280] truncate">{user?.email}</div>
-                  <div className="flex flex-wrap items-center gap-2 mt-1.5">
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[#F0EFFE] border border-[#DDD6FE] text-[11px] font-semibold text-[#6D28D9]">
-                      <Shield className="w-3 h-3" />
-                      {t('profile.googleAuth')}
-                    </span>
-                    {user?.created_at && (
-                      <span className="text-[11px] font-mono tabular-nums text-[#6B7280]">
-                        {labels.joined} {new Date(user.created_at).getFullYear()}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <Input
-                label={labels.displayNameLabel}
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder={labels.displayNamePlaceholder}
-              />
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-[var(--text-muted)]">
-                  {t('profile.languagePreference')}
-                </label>
-                <LanguageSwitchToggle variant="inline" />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-[var(--text-muted)]">
-                  {language === 'ru' ? 'Тема оформления' : language === 'uz' ? 'Mavzu' : 'Appearance'}
-                </label>
-                <ThemeToggle variant="segmented" />
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Card B: Workouts & Rest Timer */}
-          <Card className="p-4 sm:p-5 bg-white border-[#ECEAF6] royal-card-shadow space-y-4">
-            <CardHeader className="pb-3 border-b border-[#ECEAF6] mb-0">
-              <CardTitle className="text-base text-[#1E1B4B]">{t('profile.workoutsCard')}</CardTitle>
-            </CardHeader>
-
-            <CardContent className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-[#6B7280]">
-                  {t('profile.unitPreference')}
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setUnitPref('kg')}
-                    className={`min-h-[44px] px-3 rounded-[10px] border text-xs font-semibold transition-colors cursor-pointer ${
-                      unitPref === 'kg'
-                        ? 'bg-[#F0EFFE] border-[#DDD6FE] text-[#6D28D9]'
-                        : 'bg-[#F8F7FC] border-[#ECEAF6] text-[#6B7280] hover:text-[#1E1B4B]'
-                    }`}
-                  >
-                    {labels.metricKg}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setUnitPref('lb')}
-                    className={`min-h-[44px] px-3 rounded-[10px] border text-xs font-semibold transition-colors cursor-pointer ${
-                      unitPref === 'lb'
-                        ? 'bg-[#F0EFFE] border-[#DDD6FE] text-[#6D28D9]'
-                        : 'bg-[#F8F7FC] border-[#ECEAF6] text-[#6B7280] hover:text-[#1E1B4B]'
-                    }`}
-                  >
-                    {labels.imperialLb}
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-[#6B7280]">
-                  {t('profile.defaultRestTimer')}
-                </label>
-                <div className="grid grid-cols-5 gap-1.5">
-                  {[30, 60, 90, 120, 180].map((secs) => (
-                    <button
-                      key={secs}
-                      type="button"
-                      onClick={() => setDefaultRestSecs(secs)}
-                      className={`min-h-[44px] rounded-[10px] text-xs font-mono tabular-nums font-semibold border transition-colors cursor-pointer ${
-                        defaultRestSecs === secs
-                          ? 'bg-[#F0EFFE] border-[#DDD6FE] text-[#6D28D9]'
-                          : 'bg-[#F8F7FC] border-[#ECEAF6] text-[#6B7280] hover:text-[#1E1B4B]'
-                      }`}
-                    >
-                      {secs}s
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="p-3.5 rounded-[14px] bg-[#F8F7FC] border border-[#ECEAF6] flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-[#1E1B4B]">{labels.soundLabel}</div>
-                  <div className="text-xs text-[#6B7280] mt-0.5">{labels.soundDesc}</div>
-                </div>
-                <Switch isSelected={soundEnabled} onValueChange={setSoundEnabled} />
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Full-Width Card: Nutrition & Body Targets */}
-        <Card className="p-4 sm:p-5 bg-white border-[#ECEAF6] royal-card-shadow space-y-4">
-          <CardHeader className="pb-3 border-b border-[#ECEAF6] mb-0 flex flex-col sm:flex-row sm:items-center items-start justify-between gap-1.5">
-            <CardTitle className="text-base text-[#1E1B4B]">{t('profile.targetsCard')}</CardTitle>
-            <CardDescription className="text-[#6B7280]">{t('profile.nutritionTargetsDesc')}</CardDescription>
-          </CardHeader>
-
-          <CardContent className="space-y-4">
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <Input
-                type="number"
-                label={t('profile.caloriesKcal')}
-                value={profileTargetCalories}
-                onChange={(e) => setProfileTargetCalories(e.target.value)}
-                min="800"
-                max="10000"
-              />
-              <Input
-                type="number"
-                label={t('profile.proteinG')}
-                value={profileTargetProtein}
-                onChange={(e) => setProfileTargetProtein(e.target.value)}
-                min="20"
-                max="600"
-              />
-              <Input
-                type="number"
-                label={t('profile.carbsG')}
-                value={profileTargetCarbs}
-                onChange={(e) => setProfileTargetCarbs(e.target.value)}
-                min="0"
-                max="1200"
-              />
-              <Input
-                type="number"
-                label={t('profile.fatG')}
-                value={profileTargetFat}
-                onChange={(e) => setProfileTargetFat(e.target.value)}
-                min="10"
-                max="400"
-              />
-            </div>
-
-            <div className="px-3.5 py-2.5 rounded-[12px] bg-[#FAF9FE] border border-[#DDD6FE] flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
-              <span className="text-[#6B7280]">
-                {Math.round(macroP)}×4 + {Math.round(macroC)}×4 + {Math.round(macroF)}×9
-              </span>
-              <div className="flex items-center gap-2">
-                <span className="text-[#6D28D9] font-bold">
-                  = {formulaKcal} {t('nutrition.kcalUnit')}
+      {/* ONE Single Identity Card (zero duplicate identity card!) */}
+      <Card className="p-4 sm:p-5 flex items-center justify-between gap-3.5">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <UserAvatar
+            user={user}
+            size="lg"
+            className="w-14 h-14 text-lg shrink-0"
+          />
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] truncate">
+              {displayName || user?.display_name || t('profile.athleteFallback')}
+            </h2>
+            {user?.email && (
+              <p className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
+                {user.email}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2 mt-1.5">
+              {isGoogleUser && (
+                <Badge variant="brand" size="sm">
+                  <Shield className="w-3 h-3" />
+                  <span>{t('profile.googleAuth')}</span>
+                </Badge>
+              )}
+              {user?.created_at && (
+                <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                  {t('profile.joinedSince')}{' '}
+                  {new Date(user.created_at).getFullYear()}
                 </span>
-                {formulaKcal > 0 && String(formulaKcal) !== profileTargetCalories && (
-                  <button
-                    type="button"
-                    onClick={() => setProfileTargetCalories(String(formulaKcal))}
-                    className="min-h-[44px] px-2.5 -my-2 rounded-[8px] border border-[#DDD6FE] bg-white hover:bg-[#F0EFFE] text-[11px] font-sans font-semibold text-[#6D28D9] cursor-pointer"
-                  >
-                    = {formulaKcal}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Input
-                type="number"
-                step="0.1"
-                label={t('profile.targetWeightKg')}
-                value={targetWeightKgInput}
-                onChange={(e) => setTargetWeightKgInput(e.target.value)}
-                placeholder="75.0"
-              />
-              <Input
-                type="number"
-                step="1"
-                label={t('profile.heightCm')}
-                value={heightCmInput}
-                onChange={(e) => setHeightCmInput(e.target.value)}
-                placeholder="180"
-              />
-              <Input
-                type="number"
-                step="1"
-                label={t('profile.ageYears')}
-                value={ageYearsInput}
-                onChange={(e) => setAgeYearsInput(e.target.value)}
-                placeholder="26"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#ECEAF6]">
-              <div className="text-xs">
-                {saveSuccess && (
-                  <span className="inline-flex items-center gap-1.5 text-[#059669] font-semibold">
-                    <CheckCircle2 className="w-4 h-4" />
-                    {labels.savedMsg}
-                  </span>
-                )}
-              </div>
-
-              <Button type="submit" variant="primary" size="md">
-                <Save className="w-4 h-4 mr-1.5" />
-                {t('profile.savePreferences')}
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      </form>
-
-      {/* 4. Bottom 2-Column Grid: Data & App + Community Feedback */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-        {/* Left: Data, Navigation, PWA & Explicit Sign Out */}
-        <Card className="p-4 sm:p-5 bg-white border-[#ECEAF6] royal-card-shadow space-y-4">
-          <CardHeader className="pb-3 border-b border-[#ECEAF6] mb-0">
-            <CardTitle className="text-base text-[#1E1B4B]">{t('profile.dataAndApp')}</CardTitle>
-          </CardHeader>
-
-          <CardContent className="space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => (onNavigateToBody ? onNavigateToBody() : navigate('/body'))}
-                className="min-h-[44px] px-3.5 py-2.5 rounded-[12px] bg-[#F8F7FC] border border-[#ECEAF6] hover:border-[#6D28D9]/50 hover:bg-[#F0EFFE]/60 flex items-center justify-between text-xs font-semibold text-[#1E1B4B] transition-colors cursor-pointer"
-              >
-                <span>{t('profile.quickNavBody')}</span>
-                <ArrowRight className="w-3.5 h-3.5 text-[#6D28D9]" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => navigate('/history')}
-                className="min-h-[44px] px-3.5 py-2.5 rounded-[12px] bg-[#F8F7FC] border border-[#ECEAF6] hover:border-[#6D28D9]/50 hover:bg-[#F0EFFE]/60 flex items-center justify-between text-xs font-semibold text-[#1E1B4B] transition-colors cursor-pointer"
-              >
-                <span>{t('profile.quickNavHistory')}</span>
-                <ArrowRight className="w-3.5 h-3.5 text-[#6D28D9]" />
-              </button>
-            </div>
-
-            <div className="p-3.5 rounded-[14px] bg-[var(--bg-well)] border border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-[var(--text-primary)]">{labels.exportTitle}</div>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="md"
-                onClick={handleExportData}
-                className="shrink-0 w-full sm:w-auto justify-center"
-              >
-                <Download className="w-4 h-4 mr-1.5" />
-                {labels.exportBtn}
-              </Button>
-            </div>
-
-            <PWAInstallButton variant="card" />
-
-            {/* Explicit 2-step Sign Out Confirmation */}
-            {!confirmSignOut ? (
-              <Button
-                type="button"
-                variant="outline"
-                className="w-full text-rose-600 border-rose-200 hover:border-rose-300 hover:bg-rose-50"
-                onClick={() => setConfirmSignOut(true)}
-              >
-                <LogOut className="w-4 h-4 mr-1.5" />
-                {t('profile.signOutTrigger')}
-              </Button>
-            ) : (
-              <div className="p-3.5 rounded-[14px] bg-rose-50 border border-rose-200 space-y-2.5">
-                <div>
-                  <div className="text-sm font-bold text-[#1E1B4B]">
-                    {t('profile.signOutPromptTitle')}
-                  </div>
-                  <div className="text-xs text-[#6B7280] mt-0.5">
-                    {t('profile.signOutPromptDesc')}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="flex-1"
-                    onClick={() => setConfirmSignOut(false)}
-                  >
-                    {t('common.cancel')}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="danger"
-                    size="sm"
-                    className="flex-1"
-                    onClick={() => logout()}
-                  >
-                    <LogOut className="w-3.5 h-3.5 mr-1.5" />
-                    {labels.signOut}
-                  </Button>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Right: Community Ideas & Platform Telemetry */}
-        <Card className="p-4 sm:p-5 bg-white border-[#ECEAF6] royal-card-shadow space-y-4">
-          <CardHeader className="pb-3 border-b border-[#ECEAF6] mb-0 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-            <div className="min-w-0">
-              <CardTitle className="text-base text-[var(--text-primary)] flex items-center gap-2">
-                <MessageSquare className="w-4 h-4 text-[#7C3AED]" />
-                {t('profile.feedbackTitle')}
-              </CardTitle>
-            </div>
-            <Button
-              type="button"
-              variant="primary"
-              size="md"
-              onClick={() => setIsFeedbackModalOpen(true)}
-              className="shrink-0 w-full sm:w-auto justify-center"
-            >
-              <Plus className="w-4 h-4 mr-1" />
-              {t('profile.viewAndVote')}
-            </Button>
-          </CardHeader>
-
-          <CardContent className="space-y-3">
-            {platformStats && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div className="p-2.5 rounded-[12px] bg-[#F8F7FC] border border-[#ECEAF6]">
-                  <div className="text-[11px] text-[#6B7280]">30d</div>
-                  <div className="text-sm font-mono tabular-nums font-bold text-[#1E1B4B] mt-0.5">
-                    {platformStats.active_athletes_30d ?? 1}
-                  </div>
-                </div>
-                <div className="p-2.5 rounded-[12px] bg-[#F8F7FC] border border-[#ECEAF6]">
-                  <div className="text-[11px] text-[#6B7280]">{labels.completedWorkouts}</div>
-                  <div className="text-sm font-mono tabular-nums font-bold text-[#1E1B4B] mt-0.5">
-                    {platformStats.total_workouts ?? 0}
-                  </div>
-                </div>
-                <div className="p-2.5 rounded-[12px] bg-[#FAF9FE] border border-[#DDD6FE]">
-                  <div className="text-[11px] text-[#6D28D9]">{labels.totalVolume}</div>
-                  <div className="text-sm font-mono tabular-nums font-bold text-[#6D28D9] mt-0.5">
-                    {(platformStats.total_tonnage_kg ?? 0) > 1000
-                      ? `${((platformStats.total_tonnage_kg ?? 0) / 1000).toFixed(1)} t`
-                      : `${platformStats.total_tonnage_kg ?? 0} kg`}
-                  </div>
-                </div>
-                <div className="p-2.5 rounded-[12px] bg-[#F8F7FC] border border-[#ECEAF6]">
-                  <div className="text-[11px] text-[#6B7280]">PWA</div>
-                  <div className="text-sm font-mono tabular-nums font-bold text-[#1E1B4B] mt-0.5">
-                    {platformStats.total_installs ?? 0}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div className="space-y-2 max-h-[320px] overflow-y-auto pr-1">
-              {feedbacks.length === 0 ? (
-                <div className="p-5 rounded-[12px] bg-[#F8F7FC] border border-[#ECEAF6] text-center text-xs text-[#6B7280]">
-                  {t('profile.communityIdeas')}
-                </div>
-              ) : (
-                feedbacks.slice(0, 10).map((fb) => (
-                  <div
-                    key={fb.id}
-                    className="p-3 rounded-[14px] bg-[#F8F7FC] border border-[#ECEAF6] flex items-start justify-between gap-3"
-                  >
-                    <div className="flex-1 min-w-0 space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span
-                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                            fb.category === 'bug'
-                              ? 'bg-rose-50 text-rose-700 border-rose-200'
-                              : fb.category === 'feature'
-                              ? 'bg-amber-50 text-amber-700 border-amber-200'
-                              : 'bg-[#F0EFFE] text-[#6D28D9] border-[#DDD6FE]'
-                          }`}
-                        >
-                          {fb.category === 'bug'
-                            ? 'Bug'
-                            : fb.category === 'feature'
-                            ? 'Idea'
-                            : 'UI/UX'}
-                        </span>
-                        <h4 className="text-xs font-bold text-[#1E1B4B] truncate">
-                          {fb.title}
-                        </h4>
-                      </div>
-
-                      <p className="text-xs text-[#4B5563] leading-relaxed">{fb.description}</p>
-
-                      <div className="text-[11px] font-mono tabular-nums text-[#6B7280] flex items-center gap-2">
-                        <span className="font-sans">{fb.author_name || fb.user_name || t('coach.athleteDefault')}</span>
-                        <span>·</span>
-                        <span>{new Date(fb.created_at).toLocaleDateString()}</span>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => upvoteMutation.mutate(fb.id)}
-                      className="min-w-[44px] min-h-[44px] px-2.5 py-1.5 rounded-[10px] bg-white hover:bg-[#F0EFFE] border border-[#ECEAF6] hover:border-[#DDD6FE] text-[#6B7280] hover:text-[#6D28D9] flex flex-col items-center justify-center shrink-0 transition-colors cursor-pointer"
-                    >
-                      <ThumbsUp className="w-3.5 h-3.5" />
-                      <span className="text-[11px] font-semibold font-mono tabular-nums mt-0.5">
-                        {fb.upvotes_count ?? fb.upvotes ?? 0}
-                      </span>
-                    </button>
-                  </div>
-                ))
               )}
             </div>
-          </CardContent>
+          </div>
+        </div>
+
+        <Button
+          variant="outline"
+          size="xs"
+          onClick={() => setActiveSheet('goals')}
+          className="shrink-0"
+        >
+          {t('common.edit')}
+        </Button>
+      </Card>
+
+      {/* Group 1: Training & Nutrition Settings Rows */}
+      <section className="space-y-2">
+        <h3 className="text-xs font-bold text-[var(--text-secondary)] px-1">
+          {t('profile.workoutsCard')}
+        </h3>
+
+        <Card className="divide-y divide-[var(--border-subtle)] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setActiveSheet('units')}
+            className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-well)]/60 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <Dumbbell className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+              <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                {t('profile.unitsAndBarRow')}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)] tabular-nums shrink-0">
+              <span>
+                {unitPref === 'lb' ? t('common.lb') : t('common.kg')} · {barWeightKg}{' '}
+                {t('common.kg')}
+              </span>
+              <ChevronRight className="w-4 h-4 text-[var(--text-muted)]" />
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSheet('timer')}
+            className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-well)]/60 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <Clock className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+              <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                {t('profile.restTimerRow')}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)] tabular-nums shrink-0">
+              <span>
+                {formatDuration(defaultRestSecs)} ·{' '}
+                {soundEnabled
+                  ? t('profile.soundOnShort')
+                  : t('profile.soundOffShort')}
+              </span>
+              <ChevronRight className="w-4 h-4 text-[var(--text-muted)]" />
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSheet('goals')}
+            className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-well)]/60 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <Target className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+              <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                {t('profile.goalsAndMetricsRow')}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)] tabular-nums shrink-0">
+              <span>
+                {profileTargetCalories
+                  ? `${profileTargetCalories} ${t('nutrition.kcalUnit')}`
+                  : '—'}
+              </span>
+              <ChevronRight className="w-4 h-4 text-[var(--text-muted)]" />
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              onNavigateToBody ? onNavigateToBody() : navigate('/body')
+            }
+            className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-well)]/60 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <Scale className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+              <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                {t('nav.body')}
+              </span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+          </button>
         </Card>
+      </section>
+
+      {/* Group 2: Appearance, Language, Export, Feedback & PWA */}
+      <section className="space-y-2">
+        <h3 className="text-xs font-bold text-[var(--text-secondary)] px-1">
+          {t('profile.dataAndApp')}
+        </h3>
+
+        <Card className="divide-y divide-[var(--border-subtle)] overflow-hidden">
+          <div className="min-h-[54px] px-4 py-2.5 flex items-center justify-between gap-3">
+            <span className="text-sm font-semibold text-[var(--text-primary)]">
+              {t('profile.languagePreference')}
+            </span>
+            <LanguageSwitchToggle variant="dropdown" />
+          </div>
+
+          <div className="min-h-[54px] px-4 py-2.5 flex items-center justify-between gap-3">
+            <span className="text-sm font-semibold text-[var(--text-primary)]">
+              {t('profile.appearanceLabel')}
+            </span>
+            <div className="w-44">
+              <ThemeToggle variant="segmented" />
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleExportData}
+            className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-well)]/60 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <Download className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+              <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                {t('profile.exportJsonTitle')}
+              </span>
+            </div>
+            <span className="text-xs font-semibold text-[var(--accent-primary)] shrink-0">
+              {t('profile.exportJsonBtn')}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsFeedbackModalOpen(true)}
+            className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-well)]/60 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <MessageSquare className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+              <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                {t('profile.feedbackTitle')}
+              </span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+          </button>
+        </Card>
+
+        {/* Renders strictly ONLY when canInstall === true */}
+        <PWAInstallButton variant="card" />
+      </section>
+
+      {/* Sign Out Button */}
+      <div className="pt-1">
+        <Button
+          type="button"
+          variant="outline"
+          size="md"
+          className="w-full text-[var(--status-err)] border-[var(--status-err)]/30 hover:bg-[var(--status-err-bg)]"
+          onClick={() => setConfirmSignOut(true)}
+        >
+          <LogOut className="w-4 h-4" />
+          <span>{t('profile.signOutTrigger')}</span>
+        </Button>
       </div>
+
+      {/* Sheet 1: Units & Bar Weight */}
+      <Modal
+        isOpen={activeSheet === 'units'}
+        onClose={() => setActiveSheet(null)}
+        size="sm"
+        title={t('profile.unitsAndBarRow')}
+        footer={
+          <Button
+            variant="primary"
+            size="md"
+            className="w-full"
+            onClick={() => setActiveSheet(null)}
+          >
+            {t('summary.done')}
+          </Button>
+        }
+      >
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold text-[var(--text-secondary)]">
+              {t('profile.unitPreference')}
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {(['kg', 'lb'] as const).map((u) => (
+                <button
+                  key={u}
+                  type="button"
+                  onClick={() => {
+                    setUnitPref(u);
+                    updateUnitMutation.mutate(u);
+                  }}
+                  className={`min-h-[44px] px-3 rounded-[10px] border text-xs font-semibold transition-colors cursor-pointer ${
+                    unitPref === u
+                      ? 'bg-[var(--cta-bg)] border-[var(--cta-bg)] text-[var(--cta-fg)]'
+                      : 'bg-[var(--bg-well)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {u === 'kg' ? t('profile.metricKg') : t('profile.imperialLb')}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold text-[var(--text-secondary)]">
+              {t('activeWorkout.barWeightLabel')}
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {[20, 15, 10].map((bw) => (
+                <button
+                  key={bw}
+                  type="button"
+                  onClick={() => {
+                    setBarWeightKg(bw);
+                    try {
+                      localStorage.setItem(BAR_WEIGHT_STORAGE_KEY, String(bw));
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className={`min-h-[44px] rounded-[10px] border text-xs font-bold tabular-nums transition-colors cursor-pointer ${
+                    barWeightKg === bw
+                      ? 'bg-[var(--accent-muted)] border-[var(--accent-primary)]/40 text-[var(--accent-primary)]'
+                      : 'bg-[var(--bg-well)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {bw} {t('common.kg')}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Sheet 2: Rest Timer & Sound */}
+      <Modal
+        isOpen={activeSheet === 'timer'}
+        onClose={() => setActiveSheet(null)}
+        size="sm"
+        title={t('profile.restTimerRow')}
+        footer={
+          <Button
+            variant="primary"
+            size="md"
+            className="w-full"
+            onClick={() => {
+              localStorage.setItem(
+                'np_default_rest_secs',
+                String(defaultRestSecs)
+              );
+              localStorage.setItem('np_sound_enabled', String(soundEnabled));
+              setActiveSheet(null);
+            }}
+          >
+            {t('common.save')}
+          </Button>
+        }
+      >
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold text-[var(--text-secondary)]">
+              {t('profile.defaultRestTimer')}
+            </label>
+            <div className="grid grid-cols-5 gap-1.5">
+              {[30, 60, 90, 120, 180].map((secs) => (
+                <button
+                  key={secs}
+                  type="button"
+                  onClick={() => setDefaultRestSecs(secs)}
+                  className={`min-h-[44px] rounded-[10px] text-xs tabular-nums font-bold border transition-colors cursor-pointer ${
+                    defaultRestSecs === secs
+                      ? 'bg-[var(--cta-bg)] border-[var(--cta-bg)] text-[var(--cta-fg)]'
+                      : 'bg-[var(--bg-well)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {secs}
+                  {t('common.sec').slice(0, 1)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-[12px] bg-[var(--bg-well)] border border-[var(--border-subtle)] flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-[var(--text-primary)]">
+                {t('profile.soundLabel')}
+              </div>
+              <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                {t('profile.soundDesc')}
+              </div>
+            </div>
+            <Switch isSelected={soundEnabled} onValueChange={setSoundEnabled} />
+          </div>
+        </div>
+      </Modal>
+
+      {/* Sheet 3: Athlete Metrics & Nutrition Goals (Persists to PUT /profile/me!) */}
+      <Modal
+        isOpen={activeSheet === 'goals'}
+        onClose={() => setActiveSheet(null)}
+        size="lg"
+        title={t('profile.goalsAndMetricsRow')}
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="md"
+              onClick={() => setActiveSheet(null)}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
+              isLoading={saveProfileMutation.isPending}
+              onClick={() => saveProfileMutation.mutate()}
+            >
+              {t('common.save')}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Input
+            label={t('profile.displayNameLabel')}
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+            placeholder={t('profile.displayNamePlaceholder')}
+          />
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <Input
+              type="text"
+              inputMode="numeric"
+              label={t('profile.caloriesKcal')}
+              placeholder="2200"
+              value={profileTargetCalories}
+              onChange={(e) =>
+                setProfileTargetCalories(e.target.value.replace(/[^0-9]/g, ''))
+              }
+            />
+            <Input
+              type="text"
+              inputMode="decimal"
+              label={t('profile.proteinG')}
+              placeholder="160"
+              value={profileTargetProtein}
+              onChange={(e) =>
+                setProfileTargetProtein(e.target.value.replace(/[^0-9.,]/g, ''))
+              }
+            />
+            <Input
+              type="text"
+              inputMode="decimal"
+              label={t('profile.carbsG')}
+              placeholder="240"
+              value={profileTargetCarbs}
+              onChange={(e) =>
+                setProfileTargetCarbs(e.target.value.replace(/[^0-9.,]/g, ''))
+              }
+            />
+            <Input
+              type="text"
+              inputMode="decimal"
+              label={t('profile.fatG')}
+              placeholder="70"
+              value={profileTargetFat}
+              onChange={(e) =>
+                setProfileTargetFat(e.target.value.replace(/[^0-9.,]/g, ''))
+              }
+            />
+          </div>
+
+          {formulaKcal > 0 && (
+            <div className="px-3 py-2 rounded-[10px] bg-[var(--bg-well)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs tabular-nums">
+              <span className="text-[var(--text-secondary)]">
+                {Math.round(macroP)}×4 + {Math.round(macroC)}×4 +{' '}
+                {Math.round(macroF)}×9 ={' '}
+                <strong className="text-[var(--text-primary)]">
+                  {formulaKcal} {t('nutrition.kcalUnit')}
+                </strong>
+              </span>
+              {String(formulaKcal) !== profileTargetCalories && (
+                <button
+                  type="button"
+                  onClick={() => setProfileTargetCalories(String(formulaKcal))}
+                  className="text-xs font-semibold text-[var(--accent-primary)] hover:underline cursor-pointer"
+                >
+                  = {formulaKcal}
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <Input
+              type="text"
+              inputMode="decimal"
+              label={t('profile.targetWeightKg')}
+              placeholder="—"
+              value={targetWeightKgInput}
+              onChange={(e) =>
+                setTargetWeightKgInput(e.target.value.replace(/[^0-9.,]/g, ''))
+              }
+            />
+            <Input
+              type="text"
+              inputMode="numeric"
+              label={t('profile.heightCm')}
+              placeholder="—"
+              value={heightCmInput}
+              onChange={(e) =>
+                setHeightCmInput(e.target.value.replace(/[^0-9]/g, ''))
+              }
+            />
+            <Input
+              type="text"
+              inputMode="numeric"
+              label={t('profile.ageYears')}
+              placeholder="—"
+              value={ageYearsInput}
+              onChange={(e) =>
+                setAgeYearsInput(e.target.value.replace(/[^0-9]/g, ''))
+              }
+            />
+            <Input
+              type="text"
+              inputMode="numeric"
+              label={`${t('nutrition.waterTitle')} (${t('nutrition.mlUnit')})`}
+              placeholder="2500"
+              value={waterGoalInput}
+              onChange={(e) =>
+                setWaterGoalInput(e.target.value.replace(/[^0-9]/g, ''))
+              }
+            />
+          </div>
+        </div>
+      </Modal>
+
+      {/* Sign Out Confirmation Modal */}
+      <Modal
+        isOpen={confirmSignOut}
+        onClose={() => setConfirmSignOut(false)}
+        size="sm"
+        title={t('profile.signOutPromptTitle')}
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="md"
+              onClick={() => setConfirmSignOut(false)}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              size="md"
+              onClick={() => void logout()}
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>{t('profile.signOutBtn')}</span>
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+          {t('profile.signOutPromptDesc')}
+        </p>
+      </Modal>
 
       <FeedbackModal
         isOpen={isFeedbackModalOpen}

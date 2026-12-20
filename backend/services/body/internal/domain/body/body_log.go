@@ -1,6 +1,7 @@
 package body
 
 import (
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -105,11 +106,31 @@ type BodyLog struct {
 	userID         uuid.UUID
 	logDate        string // YYYY-MM-DD
 	weight         BodyWeight
+	heightCm       *float64
 	bodyFat        *BodyFatPercentage
 	circumferences CircumferenceMetrics
 	calculatedBMI  *float64
 	createdAt      time.Time
 	updatedAt      time.Time
+}
+
+func cloneHeightPtr(h *float64) *float64 {
+	if h == nil {
+		return nil
+	}
+	v := *h
+	return &v
+}
+
+func deriveImpliedHeightCm(weight BodyWeight, bmi *float64) *float64 {
+	if bmi == nil || *bmi <= 0 || weight.Kg() <= 0 {
+		return nil
+	}
+	h := math.Round(math.Sqrt(weight.Kg()/(*bmi))*1000.0) / 10.0
+	if h < 50.0 || h > 250.0 {
+		return nil
+	}
+	return &h
 }
 
 func NewBodyLog(
@@ -135,6 +156,7 @@ func NewBodyLog(
 		userID:         userID,
 		logDate:        logDate,
 		weight:         weight,
+		heightCm:       cloneHeightPtr(heightCm),
 		bodyFat:        bodyFat,
 		circumferences: circumferences,
 		calculatedBMI:  bmi,
@@ -158,6 +180,7 @@ func Reconstitute(
 		userID:         userID,
 		logDate:        logDate,
 		weight:         weight,
+		heightCm:       deriveImpliedHeightCm(weight, calculatedBMI),
 		bodyFat:        bodyFat,
 		circumferences: circumferences,
 		calculatedBMI:  calculatedBMI,
@@ -166,24 +189,38 @@ func Reconstitute(
 	}
 }
 
-func (b *BodyLog) ID() uuid.UUID { return b.id }
-func (b *BodyLog) UserID() uuid.UUID { return b.userID }
-func (b *BodyLog) LogDate() string { return b.logDate }
-func (b *BodyLog) Weight() BodyWeight { return b.weight }
-func (b *BodyLog) BodyFat() *BodyFatPercentage { return b.bodyFat }
+func (b *BodyLog) ID() uuid.UUID                        { return b.id }
+func (b *BodyLog) UserID() uuid.UUID                    { return b.userID }
+func (b *BodyLog) LogDate() string                      { return b.logDate }
+func (b *BodyLog) Weight() BodyWeight                   { return b.weight }
+func (b *BodyLog) HeightCm() *float64                   { return cloneHeightPtr(b.heightCm) }
+func (b *BodyLog) BodyFat() *BodyFatPercentage          { return b.bodyFat }
 func (b *BodyLog) Circumferences() CircumferenceMetrics { return b.circumferences }
-func (b *BodyLog) CalculatedBMI() *float64 { return b.calculatedBMI }
-func (b *BodyLog) CreatedAt() time.Time { return b.createdAt }
-func (b *BodyLog) UpdatedAt() time.Time { return b.updatedAt }
+func (b *BodyLog) CalculatedBMI() *float64              { return b.calculatedBMI }
+func (b *BodyLog) CreatedAt() time.Time                 { return b.createdAt }
+func (b *BodyLog) UpdatedAt() time.Time                 { return b.updatedAt }
 
 func (b *BodyLog) Update(weight BodyWeight, bodyFat *BodyFatPercentage, circumferences CircumferenceMetrics, heightCm *float64, now time.Time) error {
-	var bmi *float64
-	if heightCm != nil {
-		calculated, err := CalculateBMI(weight, *heightCm)
-		if err != nil {
-			return err
+	effectiveHeight := heightCm
+	if effectiveHeight == nil {
+		if b.heightCm != nil {
+			effectiveHeight = b.heightCm
+		} else {
+			effectiveHeight = deriveImpliedHeightCm(b.weight, b.calculatedBMI)
 		}
-		bmi = calculated
+	}
+
+	bmi := b.calculatedBMI
+	if effectiveHeight != nil {
+		calculated, err := CalculateBMI(weight, *effectiveHeight)
+		if err != nil {
+			if heightCm != nil {
+				return err
+			}
+		} else {
+			bmi = calculated
+			b.heightCm = cloneHeightPtr(effectiveHeight)
+		}
 	}
 
 	b.weight = weight

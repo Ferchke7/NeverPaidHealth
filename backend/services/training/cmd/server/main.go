@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -75,13 +77,48 @@ func (a outboxAdapter) Save(ctx context.Context, msg outbox.Message) error {
 	return a.repo.SaveOutbox(ctx, msg)
 }
 
-type dummyCatalogACL struct{}
+type exerciseCatalogACL struct {
+	baseURL    string
+	httpClient *http.Client
+}
 
-func (dummyCatalogACL) GetExercise(ctx context.Context, id uuid.UUID) (*application.ExerciseCatalogRef, error) {
+func newExerciseCatalogACL(baseURL string) *exerciseCatalogACL {
+	return &exerciseCatalogACL{
+		baseURL:    strings.TrimRight(baseURL, "/"),
+		httpClient: &http.Client{Timeout: 2 * time.Second},
+	}
+}
+
+func (acl *exerciseCatalogACL) GetExercise(ctx context.Context, id uuid.UUID) (*application.ExerciseCatalogRef, error) {
+	if acl.baseURL != "" {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, acl.baseURL+"/exercises/"+id.String(), nil)
+		if err == nil {
+			req.Header.Set("X-User-Id", uuid.Nil.String())
+			if resp, err := acl.httpClient.Do(req); err == nil {
+				defer func() { _ = resp.Body.Close() }()
+				if resp.StatusCode == http.StatusOK {
+					var dto struct {
+						Name            string `json:"name"`
+						MeasurementType string `json:"measurement_type"`
+					}
+					if err := json.NewDecoder(resp.Body).Decode(&dto); err == nil && dto.Name != "" {
+						name, mt := workout.ResolveExerciseMeta(id, dto.Name, dto.MeasurementType)
+						return &application.ExerciseCatalogRef{
+							ID:              id,
+							Name:            name,
+							MeasurementType: mt,
+						}, nil
+					}
+				}
+			}
+		}
+	}
+
+	name, mt := workout.ResolveExerciseMeta(id, "", "")
 	return &application.ExerciseCatalogRef{
 		ID:              id,
-		Name:            "Exercise",
-		MeasurementType: "weight_reps",
+		Name:            name,
+		MeasurementType: mt,
 	}, nil
 }
 
@@ -92,6 +129,7 @@ func main() {
 	port := getEnv("PORT", "8083")
 	dbURL := getEnv("DATABASE_URL", "postgres://neverpaid:neverpaid_dev_password@localhost:5432/training_db?sslmode=disable")
 	natsURL := getEnv("NATS_URL", "nats://localhost:4222")
+	exerciseURL := getEnv("EXERCISE_SERVICE_URL", "http://localhost:8082")
 
 	var pool *pgxpool.Pool
 	var err error
@@ -125,7 +163,7 @@ func main() {
 	rRepo := routineAdapter{repo: repo}
 	oRepo := outboxAdapter{repo: repo, natsClient: natsClient}
 	clock := application.RealClock{}
-	catalogACL := dummyCatalogACL{}
+	catalogACL := newExerciseCatalogACL(exerciseURL)
 
 	startWorkoutCmd := command.NewStartWorkoutHandler(wRepo, rRepo, clock)
 	updateWorkoutCmd := command.NewUpdateActiveWorkoutHandler(wRepo)
@@ -142,7 +180,7 @@ func main() {
 	createProgCmd := command.NewCreateProgramHandler(progRepo, clock).WithUserProgramRepo(userProgRepo)
 	publishProgCmd := command.NewPublishProgramHandler(progRepo, clock)
 	installProgCmd := command.NewInstallProgramHandler(progRepo, userProgRepo, clock)
-	setActiveProgCmd := command.NewSetActiveProgramHandler(userProgRepo)
+	setActiveProgCmd := command.NewSetActiveProgramHandler(userProgRepo).WithProgramRepo(progRepo)
 	deleteProgCmd := command.NewDeleteProgramHandler(progRepo)
 
 	queries := query.NewTrainingQueriesHandler(wRepo, rRepo)

@@ -2,6 +2,7 @@ import React from 'react';
 import { Card } from './card.tsx';
 import { Button } from './button.tsx';
 import { Skeleton } from './skeleton.tsx';
+import { useTranslation } from '../lib/i18n/i18n.ts';
 
 export interface SystemStateCardProps {
   eyebrow?: string;
@@ -27,20 +28,20 @@ export const SystemStateCard: React.FC<SystemStateCardProps> = ({
   className = '',
 }) => {
   return (
-    <Card className={`p-5 sm:p-6 ${className}`}>
-      <div className="space-y-3">
+    <Card className={`p-5 ${className}`}>
+      <div className="space-y-2.5">
         {eyebrow && (
-          <div className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#7C3AED]">{eyebrow}</div>
+          <div className="text-[12px] font-semibold text-[var(--accent-primary)]">{eyebrow}</div>
         )}
-        <div className="text-[18px] font-bold text-[var(--text-primary)] tracking-tight">
+        <div className="text-[18px] font-bold text-[var(--text-primary)] tracking-[-0.02em]">
           {title}
         </div>
         {children}
         {description && (
-          <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">{description}</p>
+          <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed">{description}</p>
         )}
         {(actionLabel || secondaryActionLabel) && (
-          <div className="flex flex-wrap items-center gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2 pt-1.5">
             {actionLabel && onAction && (
               <Button variant="primary" size="md" onClick={onAction}>
                 {actionLabel}
@@ -65,18 +66,26 @@ export const LoadingStateCard: React.FC<{
   className?: string;
 }> = ({
   eyebrow,
-  title = 'Загружаем данные',
-  subtitle = 'Подождите немного...',
+  title,
+  subtitle,
   className = '',
-}) => (
-  <SystemStateCard eyebrow={eyebrow} title={title} description={subtitle} className={className}>
-    <div className="space-y-2.5 pt-1">
-      <Skeleton className="h-3 w-36 rounded-full" />
-      <Skeleton className="h-9 w-full rounded-[12px]" />
-      <Skeleton className="h-9 w-full rounded-[12px]" />
-    </div>
-  </SystemStateCard>
-);
+}) => {
+  const { t } = useTranslation();
+  return (
+    <SystemStateCard
+      eyebrow={eyebrow}
+      title={title || t('state.loadingTitle')}
+      description={subtitle || t('state.loadingSubtitle')}
+      className={className}
+    >
+      <div className="space-y-2.5 pt-1">
+        <Skeleton className="h-3 w-36 rounded-full" />
+        <Skeleton className="h-9 w-full rounded-[12px]" />
+        <Skeleton className="h-9 w-full rounded-[12px]" />
+      </div>
+    </SystemStateCard>
+  );
+};
 
 export const EmptyStateCard: React.FC<{
   eyebrow?: string;
@@ -98,31 +107,40 @@ export const ErrorStateCard: React.FC<{
   className?: string;
 }> = ({
   eyebrow,
-  title = 'Не удалось загрузить данные',
-  description = 'Сервер не ответил. Попробуйте повторить запрос.',
-  retryLabel = 'Повторить',
+  title,
+  description,
+  retryLabel,
   onRetry,
   className = '',
-}) => (
-  <Card className={`p-5 sm:p-6 ${className}`}>
-    <div className="space-y-3">
-      {eyebrow && <div className="text-[11px] font-bold uppercase tracking-[0.06em] text-rose-600">{eyebrow}</div>}
-      <div className="text-[18px] font-bold text-[#130F26] tracking-tight">{title}</div>
-      <p className="text-[13px] text-[#5A5575] leading-relaxed">{description}</p>
-      {onRetry && (
-        <div className="pt-1">
-          <Button variant="outline" size="md" onClick={onRetry}>
-            {retryLabel}
-          </Button>
+}) => {
+  const { t } = useTranslation();
+  return (
+    <Card className={`p-5 ${className}`}>
+      <div className="space-y-2.5">
+        {eyebrow && (
+          <div className="text-[12px] font-semibold text-[var(--status-err)]">{eyebrow}</div>
+        )}
+        <div className="text-[18px] font-bold text-[var(--text-primary)] tracking-[-0.02em]">
+          {title || t('state.errorTitle')}
         </div>
-      )}
-    </div>
-  </Card>
-);
+        <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
+          {description || t('state.errorDesc')}
+        </p>
+        {onRetry && (
+          <div className="pt-1">
+            <Button variant="outline" size="md" onClick={onRetry}>
+              {retryLabel || t('state.retryBtn')}
+            </Button>
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+};
 
 export const ValidationHint: React.FC<{
   message: string;
   className?: string;
 }> = ({ message, className = '' }) => (
-  <p className={`text-[12px] font-medium text-rose-600 ${className}`}>{message}</p>
+  <p className={`text-[12px] font-medium text-[var(--status-err)] ${className}`}>{message}</p>
 );

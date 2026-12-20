@@ -208,13 +208,15 @@ func (c *TelemetryCollector) fetchWorkouts(ctx context.Context, userID uuid.UUID
 		WeightGrams *int64   `json:"weight_grams"`
 		WeightKg    *float64 `json:"weight_kg"`
 		Reps        int      `json:"reps"`
+		SetType     string   `json:"set_type"`
 		Completed   bool     `json:"completed"`
 	}
 
 	type ExJSON struct {
-		ExerciseID   uuid.UUID `json:"exercise_id"`
-		ExerciseName string    `json:"exercise_name"`
-		Sets         []SetJSON `json:"sets"`
+		ExerciseID      uuid.UUID `json:"exercise_id"`
+		ExerciseName    string    `json:"exercise_name"`
+		MeasurementType string    `json:"measurement_type"`
+		Sets            []SetJSON `json:"sets"`
 	}
 
 	var res []coach.WorkoutData
@@ -239,8 +241,14 @@ func (c *TelemetryCollector) fetchWorkouts(ctx context.Context, userID uuid.UUID
 		var computedVol float64
 		var computedSets int
 		for _, e := range exItems {
+			if coach.IsCardioOrDurationExercise(e.ExerciseID, e.ExerciseName, e.MeasurementType) {
+				continue
+			}
 			var setLogs []coach.SetLog
 			for _, s := range e.Sets {
+				if coach.IsWarmupSet(s.SetType) {
+					continue
+				}
 				var wKg float64
 				if s.WeightGrams != nil {
 					wKg = float64(*s.WeightGrams) / 1000.0
@@ -255,20 +263,25 @@ func (c *TelemetryCollector) fetchWorkouts(ctx context.Context, userID uuid.UUID
 					SetNumber: s.SetNumber,
 					WeightKg:  wKg,
 					Reps:      s.Reps,
+					SetType:   s.SetType,
 					Completed: s.Completed,
 				})
 			}
-			exLogs = append(exLogs, coach.ExerciseLog{
-				ExerciseID:   e.ExerciseID,
-				ExerciseName: e.ExerciseName,
-				Sets:         setLogs,
-			})
+			if len(setLogs) > 0 {
+				exLogs = append(exLogs, coach.ExerciseLog{
+					ExerciseID:      e.ExerciseID,
+					ExerciseName:    e.ExerciseName,
+					MeasurementType: e.MeasurementType,
+					Sets:            setLogs,
+				})
+			}
 		}
 
-		if volKg <= 0 && computedVol > 0 {
+		// Prefer clean strength-only volume computed from non-warmup, non-cardio sets.
+		if computedVol > 0 || len(exItems) > 0 {
 			volKg = computedVol
 		}
-		if setsCount <= 0 && computedSets > 0 {
+		if computedSets > 0 || len(exItems) > 0 {
 			setsCount = computedSets
 		}
 

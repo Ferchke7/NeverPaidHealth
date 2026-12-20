@@ -10,6 +10,8 @@ import (
 	"github.com/neverpaidhealth/backend/services/identity/internal/domain/user"
 )
 
+var ErrDevLoginDisabled = errors.New("dev login is disabled in production")
+
 type DevLoginHandler struct {
 	userRepo    application.UserRepo
 	tokenIssuer application.TokenIssuer
@@ -33,7 +35,7 @@ func NewDevLoginHandler(
 
 func (h *DevLoginHandler) Handle(ctx context.Context, emailStr, displayName string) (*AuthResult, error) {
 	if !h.devMode {
-		return nil, errors.New("dev login is disabled in production")
+		return nil, ErrDevLoginDisabled
 	}
 
 	emailVO, err := user.NewEmail(emailStr)

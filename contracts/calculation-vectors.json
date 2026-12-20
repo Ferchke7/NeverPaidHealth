@@ -31,6 +31,12 @@
       "reps": 13,
       "expected_e1rm_kg": null,
       "description": "Reps > 12 are unreliable, returns null"
+    },
+    {
+      "weight_kg": 0.0,
+      "reps": 10,
+      "expected_e1rm_kg": null,
+      "description": "Unweighted bodyweight set (0 kg) returns null e1RM"
     }
   ],
   "volume": [
@@ -43,6 +49,14 @@
         { "weight_kg": 90.0, "reps": 6, "type": "drop", "completed": true }
       ],
       "expected_volume_kg": 1040.0
+    },
+    {
+      "description": "Unweighted bodyweight pull-ups and duration plank contribute 0 kg tonnage",
+      "sets": [
+        { "weight_kg": 0.0, "reps": 12, "type": "normal", "completed": true, "measurement_type": "bodyweight_reps" },
+        { "weight_kg": 0.0, "reps": 60, "type": "normal", "completed": true, "measurement_type": "duration" }
+      ],
+      "expected_volume_kg": 0.0
     }
   ],
   "bmi": [

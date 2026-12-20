@@ -9,7 +9,93 @@ export interface ReplaceExercisePayload {
   id: string;
   name: string;
   measurementType?: string;
+  equipment?: string;
   defaultReps?: number;
+}
+
+export function isStrengthMeasurementType(measurementType?: string): boolean {
+  const m = (measurementType || 'weight_reps').toLowerCase();
+  return m !== 'duration' && m !== 'distance_duration';
+}
+
+export function calculateWorkoutVolumeKg(
+  exercises: Array<{
+    measurementType?: string;
+    measurement_type?: string;
+    sets: Array<{
+      setType?: string;
+      set_type?: string;
+      weightKg?: number;
+      weight_kg?: number;
+      reps?: number;
+      completed?: boolean;
+    }>;
+  }>
+): number {
+  let total = 0;
+  for (const ex of exercises || []) {
+    const mType = ex.measurementType || ex.measurement_type || 'weight_reps';
+    if (!isStrengthMeasurementType(mType)) {
+      continue;
+    }
+    for (const s of ex.sets || []) {
+      const sType = s.setType || s.set_type || 'normal';
+      if (s.completed && sType !== 'warmup') {
+        const w = Math.max(0, Number(s.weightKg ?? s.weight_kg ?? 0) || 0);
+        const r = Math.max(0, Number(s.reps ?? 0) || 0);
+        total += w * r;
+      }
+    }
+  }
+  return Math.round(total * 10) / 10;
+}
+
+export function calculateWorkoutCardioTotals(
+  exercises: Array<{
+    measurementType?: string;
+    measurement_type?: string;
+    sets: Array<{
+      weightKg?: number;
+      weight_kg?: number;
+      reps?: number;
+      durationSeconds?: number;
+      duration_seconds?: number;
+      distanceKm?: number;
+      distance_km?: number;
+      completed?: boolean;
+    }>;
+  }>
+): { distanceKm: number; durationSeconds: number } {
+  let distanceKm = 0;
+  let durationSeconds = 0;
+
+  for (const ex of exercises || []) {
+    const mType = (ex.measurementType || ex.measurement_type || 'weight_reps').toLowerCase();
+    if (mType !== 'distance_duration' && mType !== 'duration') continue;
+
+    for (const s of ex.sets || []) {
+      if (!s.completed) continue;
+      if (mType === 'distance_duration') {
+        const km = Number(s.distanceKm ?? s.distance_km ?? s.weightKg ?? s.weight_kg ?? 0) || 0;
+        const sec =
+          Number(s.durationSeconds ?? s.duration_seconds ?? 0) ||
+          (Number(s.reps ?? 0) || 0) * 60;
+        distanceKm += Math.max(0, km);
+        durationSeconds += Math.max(0, sec);
+      } else if (mType === 'duration') {
+        const sec =
+          Number(s.durationSeconds ?? s.duration_seconds ?? 0) ||
+          Number(s.reps ?? 0) ||
+          0;
+        durationSeconds += Math.max(0, sec);
+      }
+    }
+  }
+
+  return {
+    distanceKm: Math.round(distanceKm * 100) / 100,
+    durationSeconds: Math.round(durationSeconds),
+  };
 }
 
 interface ActiveWorkoutState {
@@ -28,7 +114,12 @@ interface ActiveWorkoutState {
   hydrateRemoteWorkout: (remote: ActiveWorkout | null) => void;
   openSheet: () => void;
   closeSheet: () => void;
-  addExercise: (exerciseId: string, exerciseName: string, measurementType: string) => void;
+  addExercise: (
+    exerciseId: string,
+    exerciseName: string,
+    measurementType: string,
+    equipment?: string
+  ) => void;
   replaceExercise: (
     identifier: string,
     newExerciseOrId: ReplaceExercisePayload | string,
@@ -37,6 +128,10 @@ interface ActiveWorkoutState {
   ) => void;
   removeExercise: (identifier: string) => void;
   addSet: (identifier: string, setType?: SetType) => void;
+  prependWarmupSets: (
+    identifier: string,
+    warmups: Array<{ weightKg: number; reps: number }>
+  ) => void;
   updateSet: (identifier: string, setId: string, updates: Partial<ActiveSet>) => void;
   removeSet: (identifier: string, setId: string) => void;
   updateExerciseNotes: (identifier: string, notes: string) => void;
@@ -51,7 +146,15 @@ export function hasProgress(workout: ActiveWorkout | null): boolean {
   if (!workout.exercises || workout.exercises.length === 0) return false;
   for (const ex of workout.exercises) {
     for (const s of ex.sets) {
-      if (s.completed || s.weightKg > 0 || (s.reps > 0 && s.reps !== 10) || (s.durationSeconds && s.durationSeconds > 0)) {
+      if (
+        s.completed ||
+        s.weightKg > 0 ||
+        Boolean(s.weightTouched) ||
+        Boolean(s.repsTouched) ||
+        (s.distanceKm && s.distanceKm > 0) ||
+        (s.reps > 0 && s.reps !== 10 && ex.measurementType !== 'duration') ||
+        (s.durationSeconds && s.durationSeconds > 0 && s.durationSeconds !== 60)
+      ) {
         return true;
       }
     }
@@ -70,7 +173,6 @@ export function loadInitialState(): ActiveWorkout | null {
     if (rawV2) {
       const parsed = JSON.parse(rawV2);
       if (parsed && typeof parsed === 'object' && Array.isArray(parsed.exercises)) {
-        // Ensure each exercise has an instanceId
         const migratedExercises: ActiveExercise[] = parsed.exercises.map((ex: any) => ({
           ...ex,
           instanceId: ex.instanceId || generateUUID(),
@@ -93,7 +195,6 @@ export function loadInitialState(): ActiveWorkout | null {
           instanceId: ex.instanceId || generateUUID(),
         }));
         const migratedWorkout: ActiveWorkout = { ...parsed, exercises: migratedExercises };
-        // Save to v2
         localStorage.setItem(STORAGE_KEY, JSON.stringify(migratedWorkout));
         return migratedWorkout;
       }
@@ -119,6 +220,41 @@ function persistState(workout: ActiveWorkout | null) {
   } catch {
     // Ignore storage quota or permission errors
   }
+}
+
+function buildDefaultSet(measurementType: string, setNumber = 1, setType: SetType = 'normal', defaultReps = 10): ActiveSet {
+  const m = (measurementType || 'weight_reps').toLowerCase();
+  if (m === 'duration') {
+    return {
+      id: generateUUID(),
+      setNumber,
+      setType,
+      weightKg: 0,
+      reps: 0,
+      durationSeconds: 60,
+      completed: false,
+    };
+  }
+  if (m === 'distance_duration') {
+    return {
+      id: generateUUID(),
+      setNumber,
+      setType,
+      weightKg: 0,
+      reps: 0,
+      distanceKm: 0,
+      durationSeconds: 0,
+      completed: false,
+    };
+  }
+  return {
+    id: generateUUID(),
+    setNumber,
+    setType,
+    weightKg: 0,
+    reps: defaultReps,
+    completed: false,
+  };
 }
 
 export const useActiveWorkoutStore = create<ActiveWorkoutState>((set, get) => ({
@@ -164,39 +300,40 @@ export const useActiveWorkoutStore = create<ActiveWorkoutState>((set, get) => ({
 
   hydrateRemoteWorkout: (remote) => {
     if (!remote) return;
-    const sanitized: ActiveWorkout = {
-      ...remote,
-      exercises: (remote.exercises || []).map((ex) => ({
-        ...ex,
-        instanceId: ex.instanceId || generateUUID(),
-      })),
-    };
-    persistState(sanitized);
-    set({ workout: sanitized });
+    set((state) => {
+      const existing = state.workout;
+      const sameWorkout = existing && existing.id === remote.id;
+      const sanitized: ActiveWorkout = {
+        ...remote,
+        programId: remote.programId ?? (sameWorkout ? existing.programId : undefined),
+        programDayNumber:
+          remote.programDayNumber ?? (sameWorkout ? existing.programDayNumber : undefined),
+        routineId: remote.routineId ?? (sameWorkout ? existing.routineId : undefined),
+        exercises: (remote.exercises || []).map((ex) => ({
+          ...ex,
+          instanceId: ex.instanceId || generateUUID(),
+        })),
+      };
+      persistState(sanitized);
+      return { workout: sanitized };
+    });
   },
 
   openSheet: () => set({ isOpen: true }),
   closeSheet: () => set({ isOpen: false }),
 
-  addExercise: (exerciseId, exerciseName, measurementType) => {
+  addExercise: (exerciseId, exerciseName, measurementType, equipment) => {
     set((state) => {
       if (!state.workout) return state;
+      const mType = measurementType || 'weight_reps';
 
       const newEx: ActiveExercise = {
         instanceId: generateUUID(),
         exerciseId,
         exerciseName,
-        measurementType: measurementType || 'weight_reps',
-        sets: [
-          {
-            id: generateUUID(),
-            setNumber: 1,
-            setType: 'normal',
-            weightKg: 0,
-            reps: 10,
-            completed: false,
-          },
-        ],
+        measurementType: mType,
+        equipment,
+        sets: [buildDefaultSet(mType, 1, 'normal', 10)],
       };
 
       const updated = {
@@ -215,12 +352,14 @@ export const useActiveWorkoutStore = create<ActiveWorkoutState>((set, get) => ({
       let nextID: string;
       let nextName: string;
       let nextMeas: string;
+      let nextEquip: string | undefined;
       let defaultReps = 10;
 
       if (typeof newExerciseOrId === 'object') {
         nextID = newExerciseOrId.id;
         nextName = newExerciseOrId.name;
         nextMeas = newExerciseOrId.measurementType || 'weight_reps';
+        nextEquip = newExerciseOrId.equipment;
         if (newExerciseOrId.defaultReps && newExerciseOrId.defaultReps > 0) {
           defaultReps = newExerciseOrId.defaultReps;
         }
@@ -234,32 +373,18 @@ export const useActiveWorkoutStore = create<ActiveWorkoutState>((set, get) => ({
         const matches = ex.instanceId === identifier || ex.exerciseId === identifier;
         if (!matches) return ex;
 
-        // Keep the shape (number of sets and set types), but reset values
-        const resetSets: ActiveSet[] = ex.sets.map((st, i) => ({
-          id: generateUUID(),
-          setNumber: i + 1,
-          setType: st.setType,
-          weightKg: 0,
-          reps: defaultReps,
-          completed: false,
-        }));
+        const resetSets: ActiveSet[] = ex.sets.map((st, i) =>
+          buildDefaultSet(nextMeas, i + 1, st.setType, defaultReps)
+        );
 
-        const fallbackSets: ActiveSet[] = [
-          {
-            id: generateUUID(),
-            setNumber: 1,
-            setType: 'normal',
-            weightKg: 0,
-            reps: defaultReps,
-            completed: false,
-          },
-        ];
+        const fallbackSets: ActiveSet[] = [buildDefaultSet(nextMeas, 1, 'normal', defaultReps)];
 
         return {
           ...ex,
           exerciseId: nextID,
           exerciseName: nextName,
           measurementType: nextMeas,
+          equipment: nextEquip,
           sets: resetSets.length > 0 ? resetSets : fallbackSets,
         };
       });
@@ -292,16 +417,55 @@ export const useActiveWorkoutStore = create<ActiveWorkoutState>((set, get) => ({
         if (ex.instanceId !== identifier && ex.exerciseId !== identifier) return ex;
 
         const lastSet = ex.sets[ex.sets.length - 1];
-        const newSet: ActiveSet = {
-          id: generateUUID(),
-          setNumber: ex.sets.length + 1,
-          setType,
-          weightKg: lastSet ? lastSet.weightKg : 0,
-          reps: lastSet ? lastSet.reps : 10,
-          completed: false,
-        };
+        const newSet: ActiveSet = lastSet
+          ? {
+              id: generateUUID(),
+              setNumber: ex.sets.length + 1,
+              setType,
+              weightKg: lastSet.weightKg,
+              reps: lastSet.reps,
+              distanceKm: lastSet.distanceKm,
+              durationSeconds: lastSet.durationSeconds,
+              weightTouched: lastSet.weightTouched,
+              repsTouched: lastSet.repsTouched,
+              completed: false,
+            }
+          : buildDefaultSet(ex.measurementType, ex.sets.length + 1, setType, 10);
 
         return { ...ex, sets: [...ex.sets, newSet] };
+      });
+
+      const updated = { ...state.workout, exercises: updatedExercises };
+      persistState(updated);
+      return { workout: updated };
+    });
+  },
+
+  prependWarmupSets: (identifier, warmups) => {
+    set((state) => {
+      if (!state.workout || warmups.length === 0) return state;
+
+      const updatedExercises = state.workout.exercises.map((ex) => {
+        if (ex.instanceId !== identifier && ex.exerciseId !== identifier) return ex;
+
+        const nonWarmupSets = ex.sets.filter((s) => s.setType !== 'warmup' || s.completed);
+        const createdWarmups: ActiveSet[] = warmups.map((w, i) => ({
+          id: generateUUID(),
+          setNumber: i + 1,
+          setType: 'warmup',
+          weightKg: w.weightKg,
+          reps: w.reps,
+          weightTouched: true,
+          repsTouched: true,
+          completed: false,
+        }));
+
+        const merged = [...createdWarmups, ...nonWarmupSets].map((s, idx) => ({
+          ...s,
+          setNumber: idx + 1,
+        }));
+
+        return { ...ex, sets: merged };
       });
 
       const updated = { ...state.workout, exercises: updatedExercises };
@@ -381,21 +545,12 @@ export const useActiveWorkoutStore = create<ActiveWorkoutState>((set, get) => ({
   calculateLiveVolume: () => {
     const w = get().workout;
     if (!w) return 0;
-
-    let total = 0;
-    for (const ex of w.exercises) {
-      for (const s of ex.sets) {
-        if (s.completed && s.setType !== 'warmup') {
-          total += s.weightKg * s.reps;
-        }
-      }
-    }
-    return Math.round(total * 10) / 10;
+    return calculateWorkoutVolumeKg(w.exercises);
   },
 }));
 
 // Cross-tab synchronization
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('storage', (e) => {
     if (e.key === STORAGE_KEY || e.key === LEGACY_STORAGE_KEY) {
       const nextWorkout = loadInitialState();

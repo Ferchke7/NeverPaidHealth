@@ -35,41 +35,69 @@ func NewUpdateSetHandler(repo application.WorkoutRepo) *UpdateSetHandler {
 	return &UpdateSetHandler{workoutRepo: repo}
 }
 
-func (h *UpdateSetHandler) Handle(ctx context.Context, in UpdateSetInput) error {
+func (h *UpdateSetHandler) Handle(ctx context.Context, in UpdateSetInput) (*workout.WorkoutSet, error) {
 	w, err := h.workoutRepo.GetByID(ctx, in.WorkoutID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if in.UserID != uuid.Nil && w.UserID() != in.UserID {
-		return workout.ErrWorkoutNotFound
+		return nil, workout.ErrWorkoutNotFound
 	}
 
-	st, err := measure.NewSetType(in.SetType)
+	stType := in.SetType
+	if strings.TrimSpace(stType) == "" {
+		stType = "normal"
+	}
+	st, err := measure.NewSetType(stType)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	weight, err := measure.NewWeightKg(in.WeightKg)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	reps, err := measure.NewReps(in.Reps)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	var rpeVO *measure.RPE
 	if in.RPE != nil {
 		r, err := measure.NewRPE(*in.RPE)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		rpeVO = &r
 	}
 
-	if err := w.UpdateSet(in.SetID, weight, reps, rpeVO, st, in.Completed); err != nil {
-		return err
+	var durVO *measure.Duration
+	if in.DurationSeconds != nil {
+		d := measure.NewDurationSeconds(*in.DurationSeconds)
+		durVO = &d
 	}
 
+	updatedSet, err := w.UpdateSetDetails(in.SetID, weight, reps, rpeVO, durVO, st, in.Completed)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := h.workoutRepo.Save(ctx, w); err != nil {
+		return nil, err
+	}
+	return updatedSet, nil
+}
+
+func (h *UpdateSetHandler) Delete(ctx context.Context, userID, workoutID, setID uuid.UUID) error {
+	w, err := h.workoutRepo.GetByID(ctx, workoutID)
+	if err != nil {
+		return err
+	}
+	if userID != uuid.Nil && w.UserID() != userID {
+		return workout.ErrWorkoutNotFound
+	}
+	if err := w.DeleteSet(setID); err != nil {
+		return err
+	}
 	return h.workoutRepo.Save(ctx, w)
 }
 
@@ -146,14 +174,7 @@ func (h *UpdateActiveWorkoutHandler) Handle(ctx context.Context, in UpdateActive
 func buildWorkoutExercises(inputs []FinishExerciseInput) []*workout.WorkoutExercise {
 	exList := make([]*workout.WorkoutExercise, 0, len(inputs))
 	for idx, exIn := range inputs {
-		measType := exIn.MeasurementType
-		if measType == "" {
-			measType = "weight_reps"
-		}
-		name := exIn.ExerciseName
-		if name == "" {
-			name = "Exercise"
-		}
+		name, measType := workout.ResolveExerciseMeta(exIn.ExerciseID, exIn.ExerciseName, exIn.MeasurementType)
 		we := workout.NewWorkoutExercise(exIn.ExerciseID, name, measType, idx)
 		we.SetNotes(exIn.Notes)
 		for sIdx, sIn := range exIn.Sets {
@@ -167,7 +188,11 @@ func buildWorkoutExercises(inputs []FinishExerciseInput) []*workout.WorkoutExerc
 			}
 			reps, err := measure.NewReps(sIn.Reps)
 			if err != nil {
-				reps, _ = measure.NewReps(0)
+				if sIn.Reps > 10000 {
+					reps, _ = measure.NewReps(10000)
+				} else {
+					reps, _ = measure.NewReps(0)
+				}
 			}
 			var rpe *measure.RPE
 			if sIn.RPE != nil {
@@ -188,7 +213,7 @@ func buildWorkoutExercises(inputs []FinishExerciseInput) []*workout.WorkoutExerc
 			if sID == uuid.Nil {
 				sID = uuid.New()
 			}
-			e1rm := calc.CalculateE1RM(wKg, reps)
+			e1rm := calc.CalculateE1RMForType(measType, wKg, reps)
 			we.AppendSet(workout.ReconstituteSet(sID, setNum, st, wKg, reps, rpe, dur, sIn.Completed, e1rm))
 		}
 		exList = append(exList, we)
@@ -245,48 +270,162 @@ func (h *FinishWorkoutHandler) Handle(ctx context.Context, in FinishWorkoutInput
 }
 
 type CreateRoutineInput struct {
-	ID        *uuid.UUID
-	UserID    uuid.UUID
-	Name      string
-	Notes     string
-	NotesPtr  *string
-	Exercises []RoutineExerciseInput
+	ID                *uuid.UUID
+	UserID            uuid.UUID
+	Name              string
+	Notes             string
+	NotesPtr          *string
+	PreserveRepRanges bool
+	Exercises         []RoutineExerciseInput
 }
 
 type UpdateRoutineInput struct {
-	UserID    uuid.UUID
-	RoutineID uuid.UUID
-	Name      string
-	Notes     *string
-	Exercises []RoutineExerciseInput
+	UserID            uuid.UUID
+	RoutineID         uuid.UUID
+	Name              string
+	Notes             *string
+	PreserveRepRanges bool
+	Exercises         []RoutineExerciseInput
 }
 
 type RoutineExerciseInput struct {
-	ExerciseID    uuid.UUID `json:"exercise_id"`
-	ExerciseName  string    `json:"exercise_name"`
-	TargetSets    int       `json:"target_sets"`
-	TargetReps    *int      `json:"target_reps,omitempty"`
-	TargetRepsMin *int      `json:"target_reps_min,omitempty"`
-	TargetRepsMax *int      `json:"target_reps_max,omitempty"`
+	ExerciseID      uuid.UUID `json:"exercise_id"`
+	ExerciseName    string    `json:"exercise_name"`
+	MeasurementType string    `json:"measurement_type,omitempty"`
+	TargetSets      int       `json:"target_sets"`
+	TargetReps      *int      `json:"target_reps,omitempty"`
+	TargetRepsMin   *int      `json:"target_reps_min,omitempty"`
+	TargetRepsMax   *int      `json:"target_reps_max,omitempty"`
+	RepsMin         *int      `json:"reps_min,omitempty"`
+	RepsMax         *int      `json:"reps_max,omitempty"`
+}
+
+func cloneIntPtr(v *int) *int {
+	if v == nil {
+		return nil
+	}
+	cp := *v
+	return &cp
+}
+
+func resolveRoutineRepsRange(ex RoutineExerciseInput) (*int, *int) {
+	repsMin := cloneIntPtr(ex.TargetRepsMin)
+	if repsMin == nil && ex.RepsMin != nil {
+		repsMin = cloneIntPtr(ex.RepsMin)
+	}
+	repsMax := cloneIntPtr(ex.TargetRepsMax)
+	if repsMax == nil && ex.RepsMax != nil {
+		repsMax = cloneIntPtr(ex.RepsMax)
+	}
+
+	if repsMin == nil && repsMax == nil && ex.TargetReps != nil && *ex.TargetReps > 0 {
+		val := *ex.TargetReps
+		repsMin = &val
+		repsMax = &val
+	} else if repsMin != nil && repsMax == nil {
+		repsMax = cloneIntPtr(repsMin)
+	} else if repsMax != nil && repsMin == nil {
+		repsMin = cloneIntPtr(repsMax)
+	}
+
+	if repsMin != nil && repsMax != nil && *repsMin > *repsMax {
+		*repsMin, *repsMax = *repsMax, *repsMin
+	}
+	return repsMin, repsMax
+}
+
+func findExistingRoutineExercise(existing []*routine.RoutineExercise, id uuid.UUID, name string, idx int) *routine.RoutineExercise {
+	for _, e := range existing {
+		if e.ExerciseID() == id && id != uuid.Nil {
+			return e
+		}
+	}
+	normName := strings.ToLower(strings.TrimSpace(name))
+	if normName != "" {
+		for _, e := range existing {
+			if strings.ToLower(strings.TrimSpace(e.ExerciseName())) == normName {
+				return e
+			}
+		}
+	}
+	if idx >= 0 && idx < len(existing) && existing[idx].ExerciseID() == id {
+		return existing[idx]
+	}
+	return nil
 }
 
 func buildRoutineExercises(inputs []RoutineExerciseInput) ([]*routine.RoutineExercise, error) {
+	return buildRoutineExercisesWithExisting(inputs, nil, false)
+}
+
+func buildRoutineExercisesWithExisting(
+	inputs []RoutineExerciseInput,
+	existing []*routine.RoutineExercise,
+	preserveRepRanges bool,
+) ([]*routine.RoutineExercise, error) {
 	exercises := make([]*routine.RoutineExercise, 0, len(inputs))
 	for idx, ex := range inputs {
-		repsMin := ex.TargetRepsMin
-		repsMax := ex.TargetRepsMax
-		if repsMin == nil && repsMax == nil && ex.TargetReps != nil && *ex.TargetReps > 0 {
-			val := *ex.TargetReps
-			repsMin = &val
-			repsMax = &val
+		repsMin, repsMax := resolveRoutineRepsRange(ex)
+		prev := findExistingRoutineExercise(existing, ex.ExerciseID, ex.ExerciseName, idx)
+
+		if prev != nil && prev.TargetRepsMin() != nil && prev.TargetRepsMax() != nil &&
+			*prev.TargetRepsMin() < *prev.TargetRepsMax() {
+			onlySingleTargetReps := ex.TargetRepsMin == nil && ex.TargetRepsMax == nil &&
+				ex.RepsMin == nil && ex.RepsMax == nil && ex.TargetReps != nil
+			incomingCollapsed := repsMin == nil || (repsMax != nil && *repsMin == *repsMax)
+			if preserveRepRanges && incomingCollapsed {
+				repsMin = cloneIntPtr(prev.TargetRepsMin())
+				repsMax = cloneIntPtr(prev.TargetRepsMax())
+			} else if onlySingleTargetReps {
+				repsMin = cloneIntPtr(prev.TargetRepsMin())
+				repsMax = cloneIntPtr(prev.TargetRepsMax())
+			}
 		}
-		re, err := routine.NewRoutineExercise(ex.ExerciseID, ex.ExerciseName, idx, ex.TargetSets, repsMin, repsMax)
+
+		prevMT := ""
+		prevName := ""
+		if prev != nil {
+			prevMT = prev.MeasurementType()
+			prevName = prev.ExerciseName()
+		}
+		nameCandidate := ex.ExerciseName
+		if strings.TrimSpace(nameCandidate) == "" {
+			nameCandidate = prevName
+		}
+		mtCandidate := ex.MeasurementType
+		if strings.TrimSpace(mtCandidate) == "" {
+			mtCandidate = prevMT
+		}
+		resolvedName, resolvedMT := workout.ResolveExerciseMeta(ex.ExerciseID, nameCandidate, mtCandidate)
+
+		re, err := routine.NewRoutineExercise(ex.ExerciseID, resolvedName, idx, ex.TargetSets, repsMin, repsMax)
 		if err != nil {
 			return nil, err
 		}
+		re.SetMeasurementType(resolvedMT)
 		exercises = append(exercises, re)
 	}
 	return exercises, nil
+}
+
+func nextRoutineSortOrder(routines []*routine.Routine, userID uuid.UUID) int {
+	count := 0
+	maxOrder := -1
+	for _, r := range routines {
+		if r.UserID() == userID && !r.IsSystem() {
+			count++
+			if r.SortOrder() > maxOrder {
+				maxOrder = r.SortOrder()
+			}
+		}
+	}
+	if count == 0 {
+		return 0
+	}
+	if maxOrder+1 > count {
+		return maxOrder + 1
+	}
+	return count
 }
 
 func findMatchingPersonalRoutine(routines []*routine.Routine, userID uuid.UUID, names ...string) *routine.Routine {
@@ -324,12 +463,11 @@ func saveOrForkRoutine(
 	notes *string,
 	exerciseInputs []RoutineExerciseInput,
 	requireExisting bool,
+	preserveRepRanges bool,
 ) (*routine.Routine, error) {
-	exercises, err := buildRoutineExercises(exerciseInputs)
-	if err != nil {
-		return nil, err
-	}
 	now := clock.Now()
+	// Automated workout sync typically omits notes; preserve existing prescribed rep ranges when requested or auto-syncing.
+	preserveRanges := preserveRepRanges || notes == nil
 
 	existing, err := repo.GetByID(ctx, targetID)
 	if err != nil {
@@ -342,6 +480,10 @@ func saveOrForkRoutine(
 		allRoutines, listErr := repo.ListByUserID(ctx, userID)
 		if listErr == nil {
 			if match := findMatchingPersonalRoutine(allRoutines, userID, name); match != nil {
+				exercises, buildErr := buildRoutineExercisesWithExisting(exerciseInputs, match.Exercises(), preserveRanges)
+				if buildErr != nil {
+					return nil, buildErr
+				}
 				effectiveNotes := match.Notes()
 				if notes != nil {
 					effectiveNotes = *notes
@@ -355,6 +497,10 @@ func saveOrForkRoutine(
 				return match, nil
 			}
 		}
+		exercises, buildErr := buildRoutineExercises(exerciseInputs)
+		if buildErr != nil {
+			return nil, buildErr
+		}
 		initialNotes := ""
 		if notes != nil {
 			initialNotes = *notes
@@ -363,6 +509,7 @@ func saveOrForkRoutine(
 		if err != nil {
 			return nil, err
 		}
+		r.SetSortOrder(nextRoutineSortOrder(allRoutines, userID))
 		if err := repo.Save(ctx, r); err != nil {
 			return nil, err
 		}
@@ -370,6 +517,10 @@ func saveOrForkRoutine(
 	}
 
 	if existing.UserID() == userID {
+		exercises, buildErr := buildRoutineExercisesWithExisting(exerciseInputs, existing.Exercises(), preserveRanges)
+		if buildErr != nil {
+			return nil, buildErr
+		}
 		effectiveNotes := existing.Notes()
 		if notes != nil {
 			effectiveNotes = *notes
@@ -390,6 +541,10 @@ func saveOrForkRoutine(
 	allRoutines, listErr := repo.ListByUserID(ctx, userID)
 	if listErr == nil {
 		if personal := findMatchingPersonalRoutine(allRoutines, userID, existing.Name(), name); personal != nil {
+			exercises, buildErr := buildRoutineExercisesWithExisting(exerciseInputs, personal.Exercises(), preserveRanges)
+			if buildErr != nil {
+				return nil, buildErr
+			}
 			effectiveNotes := personal.Notes()
 			if notes != nil {
 				effectiveNotes = *notes
@@ -397,7 +552,6 @@ func saveOrForkRoutine(
 				effectiveNotes = existing.Notes()
 			}
 			effectiveName := name
-			// Automated workout sync omits notes; keep user's chosen personal title if base name matches.
 			if notes == nil && strings.TrimSpace(personal.Name()) != "" &&
 				routine.NormalizeBaseName(personal.Name()) == routine.NormalizeBaseName(name) {
 				effectiveName = personal.Name()
@@ -412,6 +566,10 @@ func saveOrForkRoutine(
 		}
 	}
 
+	exercises, buildErr := buildRoutineExercisesWithExisting(exerciseInputs, existing.Exercises(), preserveRanges)
+	if buildErr != nil {
+		return nil, buildErr
+	}
 	initialNotes := existing.Notes()
 	if notes != nil {
 		initialNotes = *notes
@@ -420,6 +578,7 @@ func saveOrForkRoutine(
 	if err != nil {
 		return nil, err
 	}
+	forked.SetSortOrder(nextRoutineSortOrder(allRoutines, userID))
 	if err := repo.Save(ctx, forked); err != nil {
 		return nil, err
 	}
@@ -442,7 +601,7 @@ func (h *CreateRoutineHandler) Handle(ctx context.Context, in CreateRoutineInput
 			val := in.Notes
 			notesPtr = &val
 		}
-		return saveOrForkRoutine(ctx, h.routineRepo, h.clock, in.UserID, *in.ID, in.Name, notesPtr, in.Exercises, false)
+		return saveOrForkRoutine(ctx, h.routineRepo, h.clock, in.UserID, *in.ID, in.Name, notesPtr, in.Exercises, false, in.PreserveRepRanges)
 	}
 
 	exercises, err := buildRoutineExercises(in.Exercises)
@@ -457,6 +616,10 @@ func (h *CreateRoutineHandler) Handle(ctx context.Context, in CreateRoutineInput
 	r, err := routine.NewRoutine(in.UserID, in.Name, notes, exercises, h.clock.Now())
 	if err != nil {
 		return nil, err
+	}
+
+	if allRoutines, listErr := h.routineRepo.ListByUserID(ctx, in.UserID); listErr == nil {
+		r.SetSortOrder(nextRoutineSortOrder(allRoutines, in.UserID))
 	}
 
 	if err := h.routineRepo.Save(ctx, r); err != nil {
@@ -476,7 +639,7 @@ func NewUpdateRoutineHandler(repo application.RoutineRepo, clock application.Clo
 }
 
 func (h *UpdateRoutineHandler) Handle(ctx context.Context, in UpdateRoutineInput) (*routine.Routine, error) {
-	return saveOrForkRoutine(ctx, h.routineRepo, h.clock, in.UserID, in.RoutineID, in.Name, in.Notes, in.Exercises, true)
+	return saveOrForkRoutine(ctx, h.routineRepo, h.clock, in.UserID, in.RoutineID, in.Name, in.Notes, in.Exercises, true, in.PreserveRepRanges)
 }
 
 type DeleteRoutineHandler struct {
@@ -569,5 +732,3 @@ func (h *ReorderRoutinesHandler) Handle(ctx context.Context, userID uuid.UUID, o
 
 	return h.routineRepo.ListByUserID(ctx, userID)
 }
-
-

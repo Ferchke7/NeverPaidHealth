@@ -27,20 +27,24 @@ export const Switch: React.FC<SwitchProps> = ({
       onChange={onValueChange}
       isDisabled={disabled}
       size={size}
-      className={`flex items-center justify-between gap-3 cursor-pointer ${className}`}
+      className={`min-h-[44px] flex items-center justify-between gap-3 cursor-pointer ${className}`}
     >
       {(label || description) && (
         <div className="flex flex-col">
-          {label && <span className="text-[14px] font-semibold text-[#130F26]">{label}</span>}
-          {description && <span className="text-[12px] text-[#5A5575]">{description}</span>}
+          {label && <span className="text-[14px] font-semibold text-[var(--text-primary)]">{label}</span>}
+          {description && <span className="text-[12px] text-[var(--text-secondary)]">{description}</span>}
         </div>
       )}
       <HeroSwitch.Control
         className={`transition-colors ${
-          isSelected ? 'bg-[#7C3AED]' : 'bg-[#E4E0F5] border border-[#D9D4F0]'
+          isSelected
+            ? 'bg-[var(--cta-bg)] border border-transparent'
+            : 'bg-[var(--bg-well)] border border-[var(--border-strong)]'
         }`}
       >
-        <HeroSwitch.Thumb className="bg-[#FFFFFF] shadow-sm" />
+        <HeroSwitch.Thumb
+          className={isSelected ? 'bg-[var(--cta-fg)] shadow-xs' : 'bg-[var(--text-primary)] shadow-xs'}
+        />
       </HeroSwitch.Control>
     </HeroSwitch.Root>
   );

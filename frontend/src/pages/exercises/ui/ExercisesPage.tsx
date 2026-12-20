@@ -1,4 +1,13 @@
 import React, { useState, useMemo } from 'react';
+import {
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Pencil,
+  Trash2,
+  BookOpen,
+  ArrowLeftRight,
+} from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../shared/api/client.ts';
 import {
@@ -7,51 +16,69 @@ import {
   Equipment,
   MeasurementType,
 } from '../../../entities/exercise/model/types.ts';
+import {
+  matchesExerciseFilter,
+  getMeasurementBadgeKey,
+  getLocalizedMuscleLabel,
+  getLocalizedEquipmentLabel,
+} from '../../../entities/exercise/model/exerciseSearch.ts';
 import { Button } from '../../../shared/ui/button.tsx';
 import { Input } from '../../../shared/ui/input.tsx';
-import { Card } from '../../../shared/ui/card.tsx';
+import { Badge, Card } from '../../../shared/ui/card.tsx';
 import { Modal } from '../../../shared/ui/modal.tsx';
+import { Tabs } from '../../../shared/ui/tabs.tsx';
 import { EmptyStateCard, LoadingStateCard } from '../../../shared/ui/SystemState.tsx';
 import { useActiveWorkoutStore } from '../../../entities/workout/model/activeWorkoutStore.ts';
 import { ExerciseInfoModal } from '../../../features/exercise-detail/ui/ExerciseInfoModal.tsx';
-import { getExerciseVisual } from '../../../shared/lib/exerciseImages.ts';
+import { ExerciseThumbnail } from '../../../entities/exercise/ui/ExerciseThumbnail.tsx';
 import { useTranslation } from '../../../shared/lib/i18n/i18n.ts';
 import { usePageSEO } from '../../../shared/lib/seo/usePageSEO.ts';
 
-const MUSCLE_GROUPS: { value: MuscleGroup | 'all'; key: string }[] = [
-  { value: 'all', key: 'exercises.allMuscles' },
-  { value: 'chest', key: 'exercises.chest' },
-  { value: 'back', key: 'exercises.back' },
-  { value: 'quads', key: 'exercises.quads' },
-  { value: 'hamstrings', key: 'exercises.hamstrings' },
-  { value: 'shoulders', key: 'exercises.shoulders' },
-  { value: 'biceps', key: 'exercises.biceps' },
-  { value: 'triceps', key: 'exercises.triceps' },
-  { value: 'core', key: 'exercises.core' },
-  { value: 'calves', key: 'exercises.calves' },
+const MUSCLE_VALUES: Array<MuscleGroup | 'all'> = [
+  'all',
+  'chest',
+  'back',
+  'quads',
+  'hamstrings',
+  'glutes',
+  'shoulders',
+  'biceps',
+  'triceps',
+  'core',
+  'calves',
+  'cardio',
+  'full_body',
 ];
 
-const EQUIPMENT_LIST: { value: Equipment | 'all'; key: string }[] = [
-  { value: 'all', key: 'exercises.allEquipment' },
-  { value: 'barbell', key: 'exercises.barbell' },
-  { value: 'dumbbell', key: 'exercises.dumbbell' },
-  { value: 'cable', key: 'exercises.cable' },
-  { value: 'machine', key: 'exercises.machine' },
-  { value: 'bodyweight', key: 'exercises.bodyweight' },
-  { value: 'kettlebell', key: 'exercises.kettlebell' },
-  { value: 'smith_machine', key: 'exercises.smithMachine' },
+const EQUIPMENT_VALUES: Array<Equipment | 'all'> = [
+  'all',
+  'barbell',
+  'dumbbell',
+  'cable',
+  'machine',
+  'bodyweight',
+  'kettlebell',
+  'smith_machine',
+  'band',
 ];
 
 export const ExercisesPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   usePageSEO({ pageKey: 'exercises', canonicalPath: '/exercises' });
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+
   const [search, setSearch] = useState('');
   const [selectedMuscle, setSelectedMuscle] = useState<MuscleGroup | 'all'>('all');
   const [selectedEquipment, setSelectedEquipment] = useState<Equipment | 'all'>('all');
-  const [onlyCustom, setOnlyCustom] = useState(false);
-  const [expandedTechniqueId, setExpandedTechniqueId] = useState<string | null>(null);
-  const [selectedExerciseDetail, setSelectedExerciseDetail] = useState<Exercise | null>(null);
+  const [scopeTab, setScopeTab] = useState<'all' | 'custom'>('all');
+  const [isLiveMotion, setIsLiveMotion] = useState(false);
+  const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
+  const [selectedExerciseDetail, setSelectedExerciseDetail] = useState<Exercise | null>(
+    null
+  );
+  const [exercisePendingDelete, setExercisePendingDelete] = useState<Exercise | null>(
+    null
+  );
 
   const [isCustomModalOpen, setIsCustomModalOpen] = useState(false);
   const [editingExercise, setEditingExercise] = useState<Exercise | null>(null);
@@ -66,10 +93,22 @@ export const ExercisesPage: React.FC<{ embedded?: boolean }> = ({ embedded = fal
   const [customType, setCustomType] = useState<MeasurementType>('weight_reps');
   const [formError, setFormError] = useState<string | null>(null);
 
-  const { data: exercises = [], isLoading } = useQuery<Exercise[]>({
+  const { data: rawExercises = [], isLoading } = useQuery<
+    Exercise[] | { items?: Exercise[] }
+  >({
     queryKey: ['exercises'],
-    queryFn: () => apiClient<Exercise[]>('/exercises'),
+    queryFn: () => apiClient<Exercise[] | { items?: Exercise[] }>('/exercises?limit=500'),
   });
+
+  const exercises = useMemo(
+    () =>
+      Array.isArray(rawExercises)
+        ? rawExercises
+        : Array.isArray(rawExercises?.items)
+        ? rawExercises.items
+        : [],
+    [rawExercises]
+  );
 
   const openCreateModal = () => {
     setEditingExercise(null);
@@ -84,8 +123,12 @@ export const ExercisesPage: React.FC<{ embedded?: boolean }> = ({ embedded = fal
   const openEditModal = (ex: Exercise) => {
     setEditingExercise(ex);
     setCustomName(ex.name);
-    setCustomMuscle((ex.primary_muscle || ex.primary_muscle_group || 'chest') as MuscleGroup);
-    setCustomEquipment((ex.equipment || 'barbell') as Equipment);
+    setCustomMuscle(
+      (ex.primary_muscle || ex.primary_muscle_group || 'chest') as MuscleGroup
+    );
+    setCustomEquipment(
+      (ex.equipment === 'bands' ? 'band' : ex.equipment || 'barbell') as Equipment
+    );
     setCustomType(
       (typeof ex.measurement_type === 'string'
         ? ex.measurement_type
@@ -138,6 +181,7 @@ export const ExercisesPage: React.FC<{ embedded?: boolean }> = ({ embedded = fal
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['exercises'] });
+      setExercisePendingDelete(null);
       setIsCustomModalOpen(false);
       setEditingExercise(null);
     },
@@ -146,32 +190,23 @@ export const ExercisesPage: React.FC<{ embedded?: boolean }> = ({ embedded = fal
     },
   });
 
-  const filteredExercises = useMemo(() => {
-    return exercises.filter((ex) => {
-      if (onlyCustom && !ex.is_custom) return false;
+  const filteredExercises = useMemo(
+    () =>
+      exercises.filter((ex) =>
+        matchesExerciseFilter(ex, {
+          search,
+          muscle: selectedMuscle,
+          equipment: selectedEquipment,
+          onlyCustom: scopeTab === 'custom',
+        })
+      ),
+    [exercises, search, selectedMuscle, selectedEquipment, scopeTab]
+  );
 
-      const muscle = (ex.primary_muscle || ex.primary_muscle_group || '').toLowerCase();
-      const equip = (ex.equipment || '').toLowerCase();
-      const name = ex.name.toLowerCase();
-      const query = search.toLowerCase().trim();
-
-      const matchesSearch =
-        !query || name.includes(query) || muscle.includes(query) || equip.includes(query);
-
-      const matchesMuscle =
-        selectedMuscle === 'all' ||
-        muscle === selectedMuscle ||
-        (selectedMuscle === 'quads' && (muscle === 'quads' || muscle === 'legs')) ||
-        (selectedMuscle === 'hamstrings' && (muscle === 'hamstrings' || muscle === 'glutes'));
-
-      const matchesEquipment =
-        selectedEquipment === 'all' || equip === selectedEquipment;
-
-      return matchesSearch && matchesMuscle && matchesEquipment;
-    });
-  }, [exercises, search, selectedMuscle, selectedEquipment, onlyCustom]);
-
-  const customCount = useMemo(() => exercises.filter((e) => e.is_custom).length, [exercises]);
+  const customCount = useMemo(
+    () => exercises.filter((e) => e.is_custom).length,
+    [exercises]
+  );
 
   const handleAddToActiveWorkout = (exercise: Exercise) => {
     addExerciseToActive(
@@ -179,257 +214,305 @@ export const ExercisesPage: React.FC<{ embedded?: boolean }> = ({ embedded = fal
       exercise.name,
       typeof exercise.measurement_type === 'string'
         ? exercise.measurement_type
-        : 'weight_reps'
+        : 'weight_reps',
+      exercise.equipment
     );
     openSheet();
   };
 
+  const hasActiveFilters =
+    selectedMuscle !== 'all' || selectedEquipment !== 'all';
+
+  const selectClass =
+    'w-full h-11 bg-[var(--bg-well)] border border-[var(--border-subtle)] rounded-[12px] px-3 text-xs font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]';
+
   return (
-    <div className="space-y-6">
-      {/* Royal Violet Header */}
+    <div className="space-y-4">
+      {/* Compact Header */}
       {!embedded && (
-        <div className="royal-hero-gradient rounded-[24px] p-5 sm:p-7 text-white royal-card-shadow">
-          <h1 className="text-[26px] sm:text-[32px] font-extrabold tracking-tight text-white">
-            {t('exercises.title')}
-          </h1>
-          <p className="text-[13px] sm:text-[14px] text-white/80 mt-1">{t('exercises.catalogDesc')}</p>
-        </div>
+        <header className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-[22px] sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)] truncate">
+              {t('exercises.title')}
+            </h1>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
+              {t('exercises.movements', { count: filteredExercises.length })}
+            </p>
+          </div>
+
+          <Button variant="primary" size="sm" onClick={openCreateModal}>
+            <Plus className="w-4 h-4" />
+            <span>{t('exercises.createCustom')}</span>
+          </Button>
+        </header>
       )}
 
-      {/* Search + Primary Create CTA */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+      {/* Instant Trilingual Search + Filter Modal Trigger right at top */}
+      <div className="flex items-center gap-2">
         <div className="flex-1 min-w-0">
           <Input
             placeholder={t('exercises.searchPlaceholder')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            startContent={<Search className="w-4 h-4 text-[var(--text-muted)]" />}
+            size="sm"
           />
         </div>
-        <Button variant="primary" size="md" onClick={openCreateModal} className="shrink-0">
-          {t('exercises.createCustom')}
+
+        <Button
+          variant={isLiveMotion ? 'secondary' : 'outline'}
+          size="sm"
+          onClick={() => setIsLiveMotion((prev) => !prev)}
+          className="shrink-0"
+          title={t('exercises.liveMotionOn')}
+        >
+          <ArrowLeftRight className="w-4 h-4" />
+          <span className="hidden sm:inline">{t('exercises.liveMotionOn')}</span>
+        </Button>
+
+        <Button
+          variant={hasActiveFilters ? 'secondary' : 'outline'}
+          size="sm"
+          onClick={() => setIsFilterModalOpen(true)}
+          className="shrink-0"
+        >
+          <SlidersHorizontal className="w-4 h-4" />
+          <span>{t('programs.filtersBtn')}</span>
         </Button>
       </div>
 
-      {/* Filter Selects */}
-      <div className="flex flex-wrap items-center gap-2.5">
-        <select
-          value={selectedMuscle}
-          onChange={(e) => setSelectedMuscle(e.target.value as MuscleGroup | 'all')}
-          aria-label={t('exercises.targetMuscle')}
-          className="h-[42px] bg-white border border-[#ECEAF6] rounded-[12px] px-3.5 text-[13px] font-semibold text-[#1E1B4B] focus:outline-none focus:border-[#6D28D9] cursor-pointer royal-card-shadow"
-        >
-          {MUSCLE_GROUPS.map((m) => (
-            <option key={m.value} value={m.value}>
-              {m.value === 'all'
-                ? `${t('exercises.musclesFilterPrefix')} ${t('exercises.allValueShort')}`
-                : `${t('exercises.musclesFilterPrefix')} ${t(m.key as any)}`}
-            </option>
-          ))}
-        </select>
+      {/* All vs Custom Segmented Tabs */}
+      <Tabs
+        size="sm"
+        selectedKey={scopeTab}
+        onSelectionChange={(k) => setScopeTab(k as 'all' | 'custom')}
+        items={[
+          {
+            key: 'all',
+            label: t('exercises.allExercises', { count: exercises.length }),
+          },
+          {
+            key: 'custom',
+            label: t('exercises.myExercises', { count: customCount }),
+          },
+        ]}
+      />
 
-        <select
-          value={selectedEquipment}
-          onChange={(e) => setSelectedEquipment(e.target.value as Equipment | 'all')}
-          aria-label={t('exercises.equipmentLabel')}
-          className="h-[42px] bg-white border border-[#ECEAF6] rounded-[12px] px-3.5 text-[13px] font-semibold text-[#1E1B4B] focus:outline-none focus:border-[#6D28D9] cursor-pointer royal-card-shadow"
-        >
-          {EQUIPMENT_LIST.map((eq) => (
-            <option key={eq.value} value={eq.value}>
-              {eq.value === 'all'
-                ? `${t('exercises.equipmentFilterPrefix')} ${t('exercises.allValueShort')}`
-                : `${t('exercises.equipmentFilterPrefix')} ${t(eq.key as any)}`}
-            </option>
-          ))}
-        </select>
-      </div>
+      {/* Clean Exercise Rows with Measurement Badge */}
+      {isLoading ? (
+        <LoadingStateCard title={t('common.loading')} />
+      ) : filteredExercises.length === 0 ? (
+        <EmptyStateCard
+          title={t('exercises.notFound')}
+          description={t('exercises.notFoundDesc')}
+          actionLabel={t('exercises.createCustom')}
+          onAction={openCreateModal}
+          secondaryActionLabel={hasActiveFilters ? t('common.clearFilters') : undefined}
+          onSecondaryAction={
+            hasActiveFilters
+              ? () => {
+                  setSelectedMuscle('all');
+                  setSelectedEquipment('all');
+                  setSearch('');
+                }
+              : undefined
+          }
+        />
+      ) : (
+        <Card className="divide-y divide-[var(--border-subtle)] overflow-hidden">
+          {filteredExercises.map((exercise) => {
+            const muscle = String(
+              exercise.primary_muscle || exercise.primary_muscle_group || 'full_body'
+            );
+            const badgeKey = getMeasurementBadgeKey(
+              typeof exercise.measurement_type === 'string'
+                ? exercise.measurement_type
+                : 'weight_reps'
+            );
 
-      {/* All / Custom Switcher */}
-      <div className="inline-flex items-center gap-1 bg-white p-1.5 rounded-[14px] border border-[#ECEAF6] royal-card-shadow">
-        <button
-          type="button"
-          onClick={() => setOnlyCustom(false)}
-          className={`h-[38px] px-4 rounded-[10px] text-[13px] font-semibold transition-colors cursor-pointer ${
-            !onlyCustom
-              ? 'bg-[#6D28D9] text-white'
-              : 'text-[#6B7280] hover:text-[#1E1B4B] hover:bg-[#F8F7FC]'
-          }`}
-        >
-          {t('exercises.allExercises', { count: exercises.length })}
-        </button>
+            return (
+              <div
+                key={exercise.id}
+                className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-[var(--bg-well)]/50 transition-colors"
+              >
+                <button
+                  type="button"
+                  onClick={() => setSelectedExerciseDetail(exercise)}
+                  className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer group"
+                >
+                  <ExerciseThumbnail
+                    exerciseName={exercise.name}
+                    exerciseId={exercise.id}
+                    fallbackMuscle={muscle}
+                    animate={isLiveMotion}
+                    size="sm"
+                    className="shrink-0"
+                  />
 
-        <button
-          type="button"
-          onClick={() => setOnlyCustom(true)}
-          className={`h-[38px] px-4 rounded-[10px] text-[13px] font-semibold transition-colors cursor-pointer ${
-            onlyCustom
-              ? 'bg-[#6D28D9] text-white'
-              : 'text-[#6B7280] hover:text-[#1E1B4B] hover:bg-[#F8F7FC]'
-          }`}
-        >
-          {t('exercises.myExercises', { count: customCount })}
-        </button>
-      </div>
-
-      {/* Library Section */}
-      <section className="space-y-3">
-        <div>
-          <h2 className="text-[20px] font-bold tracking-tight text-[#1E1B4B]">
-            {t('exercises.title')}
-          </h2>
-          <p className="text-[13px] text-[#6B7280] mt-0.5">
-            {t('exercises.movements', { count: filteredExercises.length })}
-          </p>
-        </div>
-
-        {isLoading ? (
-          <LoadingStateCard title={t('common.loading')} />
-        ) : filteredExercises.length === 0 ? (
-          <EmptyStateCard
-            title={t('exercises.notFound')}
-            description={t('exercises.notFoundDesc')}
-            actionLabel={t('exercises.createCustom')}
-            onAction={openCreateModal}
-          />
-        ) : (
-          <Card className="divide-y divide-[#ECEAF6] overflow-hidden">
-            {filteredExercises.map((exercise) => {
-              const muscle = exercise.primary_muscle || exercise.primary_muscle_group || 'General';
-              const equipment = exercise.equipment
-                ? exercise.equipment.replace('_', ' ')
-                : t('exercises.barbell');
-              const isExpanded = expandedTechniqueId === exercise.id;
-              const visual = isExpanded ? getExerciseVisual(exercise.name, String(muscle)) : null;
-
-              return (
-                <div key={exercise.id} className="p-4 sm:p-5 space-y-4 hover:bg-[#F8F7FC]/60 transition-colors">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="min-w-0 space-y-1">
-                      <h3 className="text-[15px] font-bold text-[#1E1B4B] leading-snug">
-                        {exercise.name}
-                      </h3>
-                      <div className="text-[13px] text-[#6B7280] capitalize">
-                        {muscle} · {equipment}
-                        {exercise.is_custom ? ` · ${t('exercises.customBadge')}` : ''}
-                      </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[14px] font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] transition-colors truncate">
+                      {exercise.name}
                     </div>
-
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <Button
-                        variant="outline"
-                        size="md"
-                        onClick={() =>
-                          setExpandedTechniqueId(isExpanded ? null : exercise.id)
-                        }
-                      >
-                        {isExpanded
-                          ? t('exercises.hideTechniqueBtn')
-                          : t('exercises.techniqueBtn')}
-                      </Button>
-
-                      {(activeWorkout || embedded) && (
-                        <Button
-                          variant="primary"
-                          size="md"
-                          onClick={() => handleAddToActiveWorkout(exercise)}
-                        >
-                          {t('exercises.addShort')}
-                        </Button>
-                      )}
-
+                    <div className="flex items-center gap-1.5 mt-0.5 text-xs text-[var(--text-secondary)] flex-wrap">
+                      <span>{getLocalizedMuscleLabel(muscle, t)}</span>
+                      <span>·</span>
+                      <span>{getLocalizedEquipmentLabel(exercise.equipment, t)}</span>
+                      <span>·</span>
+                      <Badge variant="neutral" size="sm">
+                        {t(badgeKey)}
+                      </Badge>
                       {exercise.is_custom && (
-                        <>
-                          <Button
-                            variant="outline"
-                            size="md"
-                            onClick={() => openEditModal(exercise)}
-                          >
-                            {t('workouts.editShort')}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="md"
-                            onClick={() => {
-                              if (
-                                window.confirm(
-                                  t('exercises.deleteConfirm', { name: exercise.name })
-                                )
-                              ) {
-                                deleteExerciseMutation.mutate(exercise.id);
-                              }
-                            }}
-                          >
-                            {t('common.delete')}
-                          </Button>
-                        </>
+                        <Badge variant="brand" size="sm">
+                          {t('exercises.customBadge')}
+                        </Badge>
                       )}
                     </div>
                   </div>
+                </button>
 
-                  {/* Expandable Inline Technique Guide */}
-                  {isExpanded && visual && (
-                    <div className="pt-3 border-t border-[#ECEAF6] space-y-3 bg-[#F8F7FC] p-4 rounded-[14px]">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="text-[15px] font-bold text-[#1E1B4B]">
-                          {t('exercises.techniqueTitle', { name: exercise.name })}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedExerciseDetail(exercise)}
-                          className="text-[12px] font-semibold text-[#6D28D9] hover:underline cursor-pointer"
-                        >
-                          {t('exercises.animation')} / 3D
-                        </button>
-                      </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => setSelectedExerciseDetail(exercise)}
+                    title={t('exercises.techniqueBtn')}
+                  >
+                    <BookOpen className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                    <span className="hidden sm:inline">
+                      {t('exercises.techniqueBtn')}
+                    </span>
+                  </Button>
 
-                      <p className="text-[13px] text-[#6B7280]">
-                        {t('exercises.mainFocus')}: {visual.primaryMuscles.join(', ') || muscle}
-                        {visual.secondaryMuscles && visual.secondaryMuscles.length > 0
-                          ? ` · ${t('exercises.synergists')}: ${visual.secondaryMuscles.join(', ')}`
-                          : ''}
-                      </p>
+                  {(activeWorkout || embedded) && (
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      onClick={() => handleAddToActiveWorkout(exercise)}
+                      aria-label={t('exercises.addShort')}
+                      title={t('exercises.addShort')}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">{t('exercises.addShort')}</span>
+                    </Button>
+                  )}
 
-                      {visual.instructions && visual.instructions.length > 0 ? (
-                        <ol className="space-y-1.5 text-[13px] text-[#1E1B4B] leading-relaxed">
-                          {visual.instructions.map((step, stepIdx) => (
-                            <li key={stepIdx}>
-                              {stepIdx + 1}. {step}
-                            </li>
-                          ))}
-                        </ol>
-                      ) : (
-                        <p className="text-[13px] text-[#6B7280]">
-                          {t('exercises.defaultTechniqueTip')}
-                        </p>
-                      )}
-
-                      {activeWorkout && (
-                        <div className="pt-1">
-                          <Button
-                            variant="primary"
-                            size="md"
-                            onClick={() => handleAddToActiveWorkout(exercise)}
-                          >
-                            {t('exercises.addToWorkout')}
-                          </Button>
-                        </div>
-                      )}
-                    </div>
+                  {exercise.is_custom && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(exercise)}
+                        className="w-9 h-9 rounded-[8px] hover:bg-[var(--bg-well)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                        title={t('common.edit')}
+                        aria-label={t('common.edit')}
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setExercisePendingDelete(exercise)}
+                        className="w-9 h-9 rounded-[8px] hover:bg-[var(--status-err-bg)] text-[var(--text-muted)] hover:text-[var(--status-err)] flex items-center justify-center cursor-pointer"
+                        title={t('common.delete')}
+                        aria-label={t('common.delete')}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </>
                   )}
                 </div>
-              );
-            })}
-          </Card>
-        )}
-      </section>
+              </div>
+            );
+          })}
+        </Card>
+      )}
 
+      {/* Filter Modal */}
+      <Modal
+        isOpen={isFilterModalOpen}
+        onClose={() => setIsFilterModalOpen(false)}
+        size="sm"
+        title={t('programs.filtersBtn')}
+        footer={
+          <>
+            {hasActiveFilters && (
+              <Button
+                variant="outline"
+                size="md"
+                onClick={() => {
+                  setSelectedMuscle('all');
+                  setSelectedEquipment('all');
+                }}
+              >
+                {t('common.clearFilters')}
+              </Button>
+            )}
+            <Button
+              variant="primary"
+              size="md"
+              className="flex-1"
+              onClick={() => setIsFilterModalOpen(false)}
+            >
+              {t('summary.done')}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
+              {t('exercises.targetMuscle')}
+            </label>
+            <select
+              value={selectedMuscle}
+              onChange={(e) =>
+                setSelectedMuscle(e.target.value as MuscleGroup | 'all')
+              }
+              className={selectClass}
+            >
+              {MUSCLE_VALUES.map((m) => (
+                <option key={m} value={m}>
+                  {m === 'all'
+                    ? t('exercises.allMuscles')
+                    : getLocalizedMuscleLabel(m, t)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
+              {t('exercises.equipmentLabel')}
+            </label>
+            <select
+              value={selectedEquipment}
+              onChange={(e) =>
+                setSelectedEquipment(e.target.value as Equipment | 'all')
+              }
+              className={selectClass}
+            >
+              {EQUIPMENT_VALUES.map((eq) => (
+                <option key={eq} value={eq}>
+                  {eq === 'all'
+                    ? t('exercises.allEquipment')
+                    : getLocalizedEquipmentLabel(eq, t)}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Technique Modal (Honest — zero "3D" claim!) */}
       {selectedExerciseDetail && (
         <ExerciseInfoModal
           isOpen={true}
           onClose={() => setSelectedExerciseDetail(null)}
           exerciseName={selectedExerciseDetail.name}
-          fallbackMuscle={
-            selectedExerciseDetail.primary_muscle || selectedExerciseDetail.primary_muscle_group
-          }
+          exerciseId={selectedExerciseDetail.id}
+          fallbackMuscle={String(
+            selectedExerciseDetail.primary_muscle ||
+              selectedExerciseDetail.primary_muscle_group ||
+              ''
+          )}
           canAddToWorkout={Boolean(activeWorkout)}
           onAddToWorkout={() => {
             handleAddToActiveWorkout(selectedExerciseDetail);
@@ -438,7 +521,7 @@ export const ExercisesPage: React.FC<{ embedded?: boolean }> = ({ embedded = fal
         />
       )}
 
-      {/* Custom Exercise Modal (Create / Edit — preserves all 4 measurement_types) */}
+      {/* Custom Exercise Create / Edit Modal */}
       <Modal
         isOpen={isCustomModalOpen}
         onClose={() => {
@@ -446,7 +529,9 @@ export const ExercisesPage: React.FC<{ embedded?: boolean }> = ({ embedded = fal
           setEditingExercise(null);
         }}
         title={
-          editingExercise ? t('exercises.editModalTitle') : t('exercises.createModalTitle')
+          editingExercise
+            ? t('exercises.editModalTitle')
+            : t('exercises.createModalTitle')
         }
         subtitle={
           editingExercise
@@ -461,16 +546,7 @@ export const ExercisesPage: React.FC<{ embedded?: boolean }> = ({ embedded = fal
                 <Button
                   variant="danger"
                   size="md"
-                  isLoading={deleteExerciseMutation.isPending}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        t('exercises.deleteConfirm', { name: editingExercise.name })
-                      )
-                    ) {
-                      deleteExerciseMutation.mutate(editingExercise.id);
-                    }
-                  }}
+                  onClick={() => setExercisePendingDelete(editingExercise)}
                 >
                   {t('common.delete')}
                 </Button>
@@ -503,7 +579,7 @@ export const ExercisesPage: React.FC<{ embedded?: boolean }> = ({ embedded = fal
       >
         <div className="space-y-4">
           {formError && (
-            <div className="p-3 bg-[#FEF2F2] border border-[#FECACA] rounded-[12px] text-[#DC2626] text-xs font-medium">
+            <div className="p-3 bg-[var(--status-err-bg)] border border-[var(--status-err)]/30 rounded-[12px] text-[var(--status-err)] text-xs font-medium">
               {formError}
             </div>
           )}
@@ -513,62 +589,52 @@ export const ExercisesPage: React.FC<{ embedded?: boolean }> = ({ embedded = fal
             placeholder={t('exercises.namePlaceholder')}
             value={customName}
             onChange={(e) => setCustomName(e.target.value)}
-            autoFocus
           />
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-[12px] font-semibold text-[#6B7280] mb-1.5">
+              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
                 {t('exercises.targetMuscle')}
               </label>
               <select
                 value={customMuscle}
                 onChange={(e) => setCustomMuscle(e.target.value as MuscleGroup)}
-                className="w-full h-11 bg-[#F8F7FC] border border-[#E2E0F0] rounded-[12px] px-3 text-[13px] font-medium text-[#1E1B4B] focus:outline-none focus:border-[#6D28D9]"
+                className={selectClass}
               >
-                <option value="chest">{t('exercises.chest')}</option>
-                <option value="back">{t('exercises.back')}</option>
-                <option value="quads">{t('exercises.quads')}</option>
-                <option value="hamstrings">{t('exercises.hamstrings')}</option>
-                <option value="shoulders">{t('exercises.shoulders')}</option>
-                <option value="biceps">{t('exercises.biceps')}</option>
-                <option value="triceps">{t('exercises.triceps')}</option>
-                <option value="core">{t('exercises.core')}</option>
-                <option value="calves">{t('exercises.calves')}</option>
-                <option value="full_body">{t('exercises.fullBody')}</option>
-                <option value="cardio">{t('exercises.cardio')}</option>
+                {MUSCLE_VALUES.filter((m) => m !== 'all').map((m) => (
+                  <option key={m} value={m}>
+                    {getLocalizedMuscleLabel(m, t)}
+                  </option>
+                ))}
               </select>
             </div>
 
             <div>
-              <label className="block text-[12px] font-semibold text-[#6B7280] mb-1.5">
+              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
                 {t('exercises.equipmentLabel')}
               </label>
               <select
                 value={customEquipment}
                 onChange={(e) => setCustomEquipment(e.target.value as Equipment)}
-                className="w-full h-11 bg-[#F8F7FC] border border-[#E2E0F0] rounded-[12px] px-3 text-[13px] font-medium text-[#1E1B4B] focus:outline-none focus:border-[#6D28D9]"
+                className={selectClass}
               >
-                <option value="barbell">{t('exercises.barbell')}</option>
-                <option value="dumbbell">{t('exercises.dumbbell')}</option>
-                <option value="cable">{t('exercises.cable')}</option>
-                <option value="machine">{t('exercises.machine')}</option>
-                <option value="bodyweight">{t('exercises.bodyweight')}</option>
-                <option value="kettlebell">{t('exercises.kettlebell')}</option>
-                <option value="smith_machine">{t('exercises.smithMachine')}</option>
-                <option value="band">{t('exercises.band')}</option>
+                {EQUIPMENT_VALUES.filter((eq) => eq !== 'all').map((eq) => (
+                  <option key={eq} value={eq}>
+                    {getLocalizedEquipmentLabel(eq, t)}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
 
           <div>
-            <label className="block text-[12px] font-semibold text-[#6B7280] mb-1.5">
+            <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
               {t('exercises.trackingType')}
             </label>
             <select
               value={customType}
               onChange={(e) => setCustomType(e.target.value as MeasurementType)}
-              className="w-full h-11 bg-[#F8F7FC] border border-[#E2E0F0] rounded-[12px] px-3 text-[13px] font-medium text-[#1E1B4B] focus:outline-none focus:border-[#6D28D9]"
+              className={selectClass}
             >
               <option value="weight_reps">{t('exercises.weightReps')}</option>
               <option value="bodyweight_reps">{t('exercises.bodyweightReps')}</option>
@@ -577,6 +643,41 @@ export const ExercisesPage: React.FC<{ embedded?: boolean }> = ({ embedded = fal
             </select>
           </div>
         </div>
+      </Modal>
+
+      {/* Safe Delete Exercise Confirmation Modal */}
+      <Modal
+        isOpen={Boolean(exercisePendingDelete)}
+        onClose={() => setExercisePendingDelete(null)}
+        size="sm"
+        title={t('common.delete')}
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="md"
+              onClick={() => setExercisePendingDelete(null)}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              size="md"
+              isLoading={deleteExerciseMutation.isPending}
+              onClick={() => {
+                if (exercisePendingDelete) {
+                  deleteExerciseMutation.mutate(exercisePendingDelete.id);
+                }
+              }}
+            >
+              {t('common.delete')}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+          {t('exercises.deleteConfirm', { name: exercisePendingDelete?.name || '' })}
+        </p>
       </Modal>
     </div>
   );

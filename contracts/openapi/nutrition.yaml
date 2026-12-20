@@ -10,9 +10,10 @@ security:
 paths:
   /nutrition/today:
     get:
+      tags: [Nutrition]
       security:
         - BearerAuth: []
-      operationId: getDailyNutrition
+      operationId: getTodayNutrition
       summary: Read nutrition for a local calendar day
       parameters:
         - name: date
@@ -25,7 +26,31 @@ paths:
           schema: {type: string, default: UTC, example: Europe/Moscow}
       responses:
         '200':
-          description: Daily totals and meals
+          description: Daily totals, water intake, and meals
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DailyNutritionSummary'}
+        '400': {description: Invalid date or timezone}
+        '401': {description: Authentication required}
+  /nutrition/daily:
+    get:
+      tags: [Nutrition]
+      security:
+        - BearerAuth: []
+      operationId: getDailyNutrition
+      summary: Read daily nutrition summary and hydration for a date
+      parameters:
+        - name: date
+          in: query
+          description: Selected day (YYYY-MM-DD). Defaults to today.
+          schema: {type: string, format: date}
+        - name: timezone
+          in: query
+          description: IANA timezone. Defaults to UTC.
+          schema: {type: string, default: UTC, example: Asia/Tashkent}
+      responses:
+        '200':
+          description: Daily macro totals, hydration, and meals
           content:
             application/json:
               schema: {$ref: '#/components/schemas/DailyNutritionSummary'}
@@ -33,6 +58,7 @@ paths:
         '401': {description: Authentication required}
   /nutrition/meals:
     post:
+      tags: [Nutrition]
       security:
         - BearerAuth: []
       operationId: saveMeal
@@ -51,7 +77,33 @@ paths:
         '400': {description: Invalid meal or timestamp}
         '401': {description: Authentication required}
   /nutrition/meals/{id}:
+    put:
+      tags: [Nutrition]
+      security:
+        - BearerAuth: []
+      operationId: updateMeal
+      summary: Update an existing meal while preserving logged_at unless provided
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveMeal'}
+      responses:
+        '200':
+          description: Updated meal
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Meal'}
+        '400': {description: Invalid meal payload}
+        '401': {description: Authentication required}
+        '404': {description: Meal not found}
     delete:
+      tags: [Nutrition]
       security:
         - BearerAuth: []
       operationId: deleteMeal
@@ -64,6 +116,45 @@ paths:
       responses:
         '204': {description: Deleted}
         '401': {description: Authentication required}
+  /nutrition/water:
+    get:
+      tags: [Nutrition]
+      security:
+        - BearerAuth: []
+      operationId: getDailyWater
+      summary: Retrieve daily hydration log
+      parameters:
+        - name: date
+          in: query
+          description: Selected day (YYYY-MM-DD). Defaults to today.
+          schema: {type: string, format: date}
+      responses:
+        '200':
+          description: Daily water intake and goal
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WaterLog'}
+        '400': {description: Invalid date}
+        '401': {description: Authentication required}
+    put:
+      tags: [Nutrition]
+      security:
+        - BearerAuth: []
+      operationId: upsertDailyWater
+      summary: Update daily hydration intake and goal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveWaterRequest'}
+      responses:
+        '200':
+          description: Updated daily water log
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WaterLog'}
+        '400': {description: Invalid water payload}
+        '401': {description: Authentication required}
 components:
   securitySchemes:
     BearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
@@ -73,7 +164,7 @@ components:
       properties:
         name: {type: string}
         portion: {type: string}
-        calories: {type: integer, minimum: 0}
+        calories: {type: number, minimum: 0}
         protein_g: {type: number, minimum: 0}
         carbs_g: {type: number, minimum: 0}
         fat_g: {type: number, minimum: 0}
@@ -84,7 +175,7 @@ components:
         id: {type: string, format: uuid}
         name: {type: string}
         meal_type: {type: string}
-        calories: {type: integer, minimum: 0}
+        calories: {type: number, minimum: 0}
         protein_g: {type: number, minimum: 0}
         carbs_g: {type: number, minimum: 0}
         fat_g: {type: number, minimum: 0}
@@ -92,7 +183,7 @@ components:
         logged_at:
           type: string
           format: date-time
-          description: RFC3339 timestamp; omitted means the current instant.
+          description: RFC3339 timestamp; omitted preserves existing timestamp on PUT or uses current instant on POST.
         items:
           type: array
           items: {$ref: '#/components/schemas/MealItem'}
@@ -104,6 +195,21 @@ components:
           properties:
             user_id: {type: string, format: uuid}
             created_at: {type: string, format: date-time}
+    SaveWaterRequest:
+      type: object
+      required: [water_ml]
+      properties:
+        date: {type: string, format: date}
+        water_ml: {type: integer, minimum: 0}
+        goal_ml: {type: integer, minimum: 0}
+    WaterLog:
+      type: object
+      required: [date, water_ml, goal_ml]
+      properties:
+        date: {type: string, format: date}
+        water_ml: {type: integer, minimum: 0}
+        goal_ml: {type: integer, minimum: 0}
+        updated_at: {type: string, format: date-time}
     DailyNutritionSummary:
       type: object
       required: [date, meals, total_calories, total_protein_g, total_carbs_g, total_fat_g]
@@ -117,6 +223,8 @@ components:
         target_protein_g: {type: number}
         target_carbs_g: {type: number}
         target_fat_g: {type: number}
+        water_ml: {type: integer, minimum: 0}
+        water_goal_ml: {type: integer, minimum: 0}
         meals:
           type: array
           items: {$ref: '#/components/schemas/Meal'}

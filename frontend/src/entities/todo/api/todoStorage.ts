@@ -4,6 +4,7 @@ import {
   ActivityLogItem,
   TodoCategory,
   TodoPriority,
+  TodoEventType,
 } from '../model/types.ts';
 import { generateUUID } from '../../../shared/lib/uuid.ts';
 import { apiClient } from '../../../shared/api/client.ts';
@@ -22,17 +23,31 @@ interface DayProgressRecord {
   };
 }
 
+export interface CreateTodoPayload {
+  title: string;
+  description?: string;
+  category?: TodoCategory;
+  priority?: TodoPriority;
+  event_type?: TodoEventType;
+  target_duration_minutes?: number;
+  start_date?: string;
+  end_date?: string;
+  start_time?: string;
+  end_time?: string;
+  meeting_url?: string;
+}
+
 const DEFAULT_TODOS_RU: Array<Omit<TodoItem, 'id' | 'created_at' | 'updated_at'>> = [
   {
     user_id: 'local-user',
-    title: 'Выпить 500 мл воды с электролитами',
-    description: 'Утренний гидратационный ритуал для активации метаболизма и ЦНС',
+    title: 'Выпить 500 мл воды с утра',
+    description: 'Утренняя гидратация перед завтраком',
     category: 'health',
     priority: 'high',
     event_type: 'habit',
-    start_date: toLocalDateKey(new Date()),
-    end_date: toLocalDateKey(new Date()),
-    start_time: '07:30',
+    start_date: '',
+    end_date: '',
+    start_time: '08:00',
     target_duration_minutes: 5,
     total_spent_minutes: 0,
     status: 'pending',
@@ -40,12 +55,12 @@ const DEFAULT_TODOS_RU: Array<Omit<TodoItem, 'id' | 'created_at' | 'updated_at'>
   {
     user_id: 'local-user',
     title: 'Силовая тренировка по программе',
-    description: 'Выполнить все рабочие подходы с прогрессией нагрузки',
+    description: 'Выполнить рабочие подходы с контролем техники',
     category: 'workout',
     priority: 'high',
-    event_type: 'routine',
-    start_date: toLocalDateKey(new Date()),
-    end_date: toLocalDateKey(new Date()),
+    event_type: 'habit',
+    start_date: '',
+    end_date: '',
     start_time: '18:00',
     target_duration_minutes: 60,
     total_spent_minutes: 0,
@@ -54,12 +69,12 @@ const DEFAULT_TODOS_RU: Array<Omit<TodoItem, 'id' | 'created_at' | 'updated_at'>
   {
     user_id: 'local-user',
     title: 'Белковый приём пищи (40г+ белка)',
-    description: 'Оптимизация синтеза мышечного белка после тренировки',
+    description: 'Восстановление после нагрузки',
     category: 'health',
     priority: 'medium',
     event_type: 'habit',
-    start_date: toLocalDateKey(new Date()),
-    end_date: toLocalDateKey(new Date()),
+    start_date: '',
+    end_date: '',
     start_time: '19:30',
     target_duration_minutes: 20,
     total_spent_minutes: 0,
@@ -67,29 +82,15 @@ const DEFAULT_TODOS_RU: Array<Omit<TodoItem, 'id' | 'created_at' | 'updated_at'>
   },
   {
     user_id: 'local-user',
-    title: 'Прогулка 8 000 – 10 000 шагов (NEAT)',
-    description: 'Восстановление сердечно-сосудистой системы и сжигание калорий',
+    title: 'Прогулка 8 000 шагов',
+    description: 'Спокойная дневная активность',
     category: 'health',
     priority: 'medium',
-    event_type: 'routine',
-    start_date: toLocalDateKey(new Date()),
-    end_date: toLocalDateKey(new Date()),
+    event_type: 'habit',
+    start_date: '',
+    end_date: '',
     start_time: '20:30',
     target_duration_minutes: 45,
-    total_spent_minutes: 0,
-    status: 'pending',
-  },
-  {
-    user_id: 'local-user',
-    title: 'Сон 8 часов (глубокая фаза восстановления)',
-    description: 'Отбой в прохладной тёмной комнате без экранов за 30 мин до сна',
-    category: 'health',
-    priority: 'urgent',
-    event_type: 'habit',
-    start_date: toLocalDateKey(new Date()),
-    end_date: toLocalDateKey(new Date()),
-    start_time: '23:00',
-    target_duration_minutes: 480,
     total_spent_minutes: 0,
     status: 'pending',
   },
@@ -98,14 +99,14 @@ const DEFAULT_TODOS_RU: Array<Omit<TodoItem, 'id' | 'created_at' | 'updated_at'>
 const DEFAULT_TODOS_UZ: Array<Omit<TodoItem, 'id' | 'created_at' | 'updated_at'>> = [
   {
     user_id: 'local-user',
-    title: '500 ml elektrolitli suv ichish',
-    description: 'Metabolizm va asab tizimini faollashtirish uchun ertalabki odat',
+    title: 'Ertalab 500 ml suv ichish',
+    description: 'Nonushtadan oldin ertalabki odat',
     category: 'health',
     priority: 'high',
     event_type: 'habit',
-    start_date: toLocalDateKey(new Date()),
-    end_date: toLocalDateKey(new Date()),
-    start_time: '07:30',
+    start_date: '',
+    end_date: '',
+    start_time: '08:00',
     target_duration_minutes: 5,
     total_spent_minutes: 0,
     status: 'pending',
@@ -113,12 +114,12 @@ const DEFAULT_TODOS_UZ: Array<Omit<TodoItem, 'id' | 'created_at' | 'updated_at'>
   {
     user_id: 'local-user',
     title: 'Dastur bo‘yicha kuch mashg‘uloti',
-    description: 'Yuklamani oshirish bilan barcha ishchi yondashuvlarni bajarish',
+    description: 'Barcha ishchi yondashuvlarni bajarish',
     category: 'workout',
     priority: 'high',
-    event_type: 'routine',
-    start_date: toLocalDateKey(new Date()),
-    end_date: toLocalDateKey(new Date()),
+    event_type: 'habit',
+    start_date: '',
+    end_date: '',
     start_time: '18:00',
     target_duration_minutes: 60,
     total_spent_minutes: 0,
@@ -127,12 +128,12 @@ const DEFAULT_TODOS_UZ: Array<Omit<TodoItem, 'id' | 'created_at' | 'updated_at'>
   {
     user_id: 'local-user',
     title: 'Oqsilga boy taom (40g+ oqsil)',
-    description: 'Mashg‘ulotdan keyin mushak oqsili sintezini optimallashtirish',
+    description: 'Mashg‘ulotdan keyin tiklanish',
     category: 'health',
     priority: 'medium',
     event_type: 'habit',
-    start_date: toLocalDateKey(new Date()),
-    end_date: toLocalDateKey(new Date()),
+    start_date: '',
+    end_date: '',
     start_time: '19:30',
     target_duration_minutes: 20,
     total_spent_minutes: 0,
@@ -140,29 +141,15 @@ const DEFAULT_TODOS_UZ: Array<Omit<TodoItem, 'id' | 'created_at' | 'updated_at'>
   },
   {
     user_id: 'local-user',
-    title: '8 000 – 10 000 qadam piyoda yurish (NEAT)',
-    description: 'Yurak-qon tomir tizimini tiklash va kaloriya yoqish',
+    title: '8 000 qadam piyoda yurish',
+    description: 'Kunlik yengil faollik',
     category: 'health',
     priority: 'medium',
-    event_type: 'routine',
-    start_date: toLocalDateKey(new Date()),
-    end_date: toLocalDateKey(new Date()),
+    event_type: 'habit',
+    start_date: '',
+    end_date: '',
     start_time: '20:30',
     target_duration_minutes: 45,
-    total_spent_minutes: 0,
-    status: 'pending',
-  },
-  {
-    user_id: 'local-user',
-    title: '8 soatlik chuqur uyqu',
-    description: 'Salqin va qorong‘i xonada, uyqudan 30 daqiqa oldin ekransiz',
-    category: 'health',
-    priority: 'urgent',
-    event_type: 'habit',
-    start_date: toLocalDateKey(new Date()),
-    end_date: toLocalDateKey(new Date()),
-    start_time: '23:00',
-    target_duration_minutes: 480,
     total_spent_minutes: 0,
     status: 'pending',
   },
@@ -171,14 +158,14 @@ const DEFAULT_TODOS_UZ: Array<Omit<TodoItem, 'id' | 'created_at' | 'updated_at'>
 const DEFAULT_TODOS_EN: Array<Omit<TodoItem, 'id' | 'created_at' | 'updated_at'>> = [
   {
     user_id: 'local-user',
-    title: 'Drink 500 ml water with electrolytes',
-    description: 'Morning hydration ritual to activate metabolism and nervous system',
+    title: 'Drink 500 ml water in the morning',
+    description: 'Morning hydration habit before breakfast',
     category: 'health',
     priority: 'high',
     event_type: 'habit',
-    start_date: toLocalDateKey(new Date()),
-    end_date: toLocalDateKey(new Date()),
-    start_time: '07:30',
+    start_date: '',
+    end_date: '',
+    start_time: '08:00',
     target_duration_minutes: 5,
     total_spent_minutes: 0,
     status: 'pending',
@@ -186,12 +173,12 @@ const DEFAULT_TODOS_EN: Array<Omit<TodoItem, 'id' | 'created_at' | 'updated_at'>
   {
     user_id: 'local-user',
     title: 'Strength workout as scheduled',
-    description: 'Complete all working sets with progressive overload',
+    description: 'Complete working sets with controlled form',
     category: 'workout',
     priority: 'high',
-    event_type: 'routine',
-    start_date: toLocalDateKey(new Date()),
-    end_date: toLocalDateKey(new Date()),
+    event_type: 'habit',
+    start_date: '',
+    end_date: '',
     start_time: '18:00',
     target_duration_minutes: 60,
     total_spent_minutes: 0,
@@ -200,12 +187,12 @@ const DEFAULT_TODOS_EN: Array<Omit<TodoItem, 'id' | 'created_at' | 'updated_at'>
   {
     user_id: 'local-user',
     title: 'High-protein meal (40g+ protein)',
-    description: 'Optimize post-workout muscle protein synthesis',
+    description: 'Post-workout recovery nutrition',
     category: 'health',
     priority: 'medium',
     event_type: 'habit',
-    start_date: toLocalDateKey(new Date()),
-    end_date: toLocalDateKey(new Date()),
+    start_date: '',
+    end_date: '',
     start_time: '19:30',
     target_duration_minutes: 20,
     total_spent_minutes: 0,
@@ -213,29 +200,15 @@ const DEFAULT_TODOS_EN: Array<Omit<TodoItem, 'id' | 'created_at' | 'updated_at'>
   },
   {
     user_id: 'local-user',
-    title: 'Walk 8,000 – 10,000 steps (NEAT)',
-    description: 'Cardiovascular recovery and active calorie expenditure',
+    title: 'Walk 8,000 steps',
+    description: 'Steady daily movement',
     category: 'health',
     priority: 'medium',
-    event_type: 'routine',
-    start_date: toLocalDateKey(new Date()),
-    end_date: toLocalDateKey(new Date()),
+    event_type: 'habit',
+    start_date: '',
+    end_date: '',
     start_time: '20:30',
     target_duration_minutes: 45,
-    total_spent_minutes: 0,
-    status: 'pending',
-  },
-  {
-    user_id: 'local-user',
-    title: '8 hours deep recovery sleep',
-    description: 'Cool, dark bedroom with screen-off 30 mins before bed',
-    category: 'health',
-    priority: 'urgent',
-    event_type: 'habit',
-    start_date: toLocalDateKey(new Date()),
-    end_date: toLocalDateKey(new Date()),
-    start_time: '23:00',
-    target_duration_minutes: 480,
     total_spent_minutes: 0,
     status: 'pending',
   },
@@ -265,7 +238,6 @@ function loadStoredTodos(): TodoItem[] {
     // fallback
   }
 
-  // Initialize with seed todos
   const nowIso = new Date().toISOString();
   const seedList = getDefaultTodosForLanguage();
   const seeded: TodoItem[] = seedList.map((def) => ({
@@ -277,7 +249,9 @@ function loadStoredTodos(): TodoItem[] {
   saveStoredTodos(seeded);
   try {
     localStorage.setItem(TODOS_SEEDED_KEY, 'true');
-  } catch {}
+  } catch {
+    // ignore
+  }
   return seeded;
 }
 
@@ -342,11 +316,17 @@ export const todoStorage = {
     const progressMap = loadProgressMap();
     const allLogs = loadStoredLogs();
 
-    // Map and filter todos that belong to this date:
-    // A habit shows up every day; tasks show up if dateStr is within [start_date, end_date]
+    const dayLogs = allLogs.filter(
+      (l) => l.log_date === dateStr || l.started_at?.startsWith(dateStr)
+    );
+    // Focus minutes strictly exclude simple checkbox completions (session_type === 'task_completed')!
+    const focusLogs = dayLogs.filter((l) => l.session_type !== 'task_completed');
+
     const dayTodos = allTodos
       .filter((t) => {
-        if (t.event_type === 'habit') return true;
+        if (t.event_type === 'habit') {
+          return !t.start_date || dateStr >= t.start_date;
+        }
         const start = t.start_date || dateStr;
         const end = t.end_date || start;
         return dateStr >= start && dateStr <= end;
@@ -354,19 +334,33 @@ export const todoStorage = {
       .map((t) => {
         const key = `${t.id}_${dateStr}`;
         const record = progressMap[key];
-        const isDone = record ? record.completed : t.start_date === dateStr ? t.status === 'completed' : false;
+        const isDone = record
+          ? record.completed
+          : t.start_date === dateStr
+          ? t.status === 'completed'
+          : false;
+
+        const spentOnDay = focusLogs
+          .filter((l) => l.todo_id === t.id)
+          .reduce((acc, l) => acc + (l.duration_minutes || 0), 0);
 
         return {
           ...t,
+          total_spent_minutes: spentOnDay,
           status: isDone ? ('completed' as const) : ('pending' as const),
           completed_at: record?.completed_at,
         };
       });
 
     const completedCount = dayTodos.filter((t) => t.status === 'completed').length;
-    const totalPlannedMins = dayTodos.reduce((sum, t) => sum + (t.target_duration_minutes || 0), 0);
-    const dayLogs = allLogs.filter((l) => l.log_date === dateStr || l.started_at?.startsWith(dateStr));
-    const totalSpentMins = dayLogs.reduce((sum, l) => sum + (l.duration_minutes || 0), 0);
+    const totalPlannedMins = dayTodos.reduce(
+      (sum, t) => sum + (t.target_duration_minutes || 0),
+      0
+    );
+    const totalSpentMins = focusLogs.reduce(
+      (sum, l) => sum + (l.duration_minutes || 0),
+      0
+    );
 
     return {
       date: dateStr,
@@ -379,18 +373,7 @@ export const todoStorage = {
     };
   },
 
-  createTodo(payload: {
-    title: string;
-    description?: string;
-    category?: TodoCategory;
-    priority?: TodoPriority;
-    target_duration_minutes?: number;
-    start_date?: string;
-    end_date?: string;
-    start_time?: string;
-    end_time?: string;
-    meeting_url?: string;
-  }): TodoItem {
+  createTodo(payload: CreateTodoPayload): TodoItem {
     const title = (payload.title || '').trim();
     if (!title) {
       throw new Error('Title cannot be empty');
@@ -399,20 +382,26 @@ export const todoStorage = {
     const allTodos = loadStoredTodos();
     const nowIso = new Date().toISOString();
     const dateStr = payload.start_date || toLocalDateKey(new Date());
+    const eventType: TodoEventType = payload.event_type || 'task';
 
     const newTodo: TodoItem = {
       id: generateUUID(),
-      user_id: (typeof window !== 'undefined' && useAuthStore.getState().user?.id) || 'local-user',
+      user_id:
+        (typeof window !== 'undefined' && useAuthStore.getState().user?.id) ||
+        'local-user',
       title,
       description: (payload.description || '').trim(),
       category: payload.category || 'workout',
       priority: payload.priority || 'medium',
-      event_type: 'task',
+      event_type: eventType,
       start_date: dateStr,
-      end_date: payload.end_date || dateStr,
+      end_date: eventType === 'habit' ? '2099-12-31' : payload.end_date || dateStr,
       start_time: payload.start_time || undefined,
       end_time: payload.end_time || undefined,
-      target_duration_minutes: Math.max(1, Number(payload.target_duration_minutes) || 25),
+      target_duration_minutes: Math.max(
+        1,
+        Number(payload.target_duration_minutes) || 25
+      ),
       total_spent_minutes: 0,
       meeting_url: payload.meeting_url?.trim() || undefined,
       status: 'pending',
@@ -423,48 +412,48 @@ export const todoStorage = {
     allTodos.unshift(newTodo);
     saveStoredTodos(allTodos);
 
-    // Background sync to backend ONLY if user is authenticated and online
     if (typeof window !== 'undefined' && useAuthStore.getState().isAuthenticated) {
-      apiClient.post<TodoItem>('/todos', {
-        title: newTodo.title,
-        description: newTodo.description || undefined,
-        category: newTodo.category,
-        priority: newTodo.priority,
-        start_date: newTodo.start_date,
-        end_date: newTodo.end_date,
-        start_time: newTodo.start_time || undefined,
-        end_time: newTodo.end_time || undefined,
-        target_duration_minutes: newTodo.target_duration_minutes,
-        meeting_url: newTodo.meeting_url || undefined,
-      }).then((created) => {
-        if (!created?.id) return;
-        const current = loadStoredTodos().filter((t) => t.id !== newTodo.id && t.id !== created.id);
-        current.unshift(created);
-        saveStoredTodos(current);
-      }).catch((err) => {
-        console.warn('Backend sync failed, kept safely in local storage:', err);
-      });
+      apiClient
+        .post<TodoItem>('/todos', {
+          title: newTodo.title,
+          description: newTodo.description || undefined,
+          category: newTodo.category,
+          priority: newTodo.priority,
+          event_type: newTodo.event_type,
+          start_date: newTodo.start_date,
+          end_date: newTodo.end_date,
+          start_time: newTodo.start_time || undefined,
+          end_time: newTodo.end_time || undefined,
+          target_duration_minutes: newTodo.target_duration_minutes,
+          meeting_url: newTodo.meeting_url || undefined,
+        })
+        .then((created) => {
+          if (!created?.id) return;
+          const mergedCreated: TodoItem = {
+            ...created,
+            event_type: created.event_type || eventType,
+          };
+          const current = loadStoredTodos().filter(
+            (t) => t.id !== newTodo.id && t.id !== mergedCreated.id
+          );
+          current.unshift(mergedCreated);
+          saveStoredTodos(current);
+        })
+        .catch((err) => {
+          console.warn('Backend sync failed, kept safely in local storage:', err);
+        });
     }
 
     return newTodo;
   },
 
-  async createTodoAndSync(payload: {
-    title: string;
-    description?: string;
-    category?: TodoCategory;
-    priority?: TodoPriority;
-    target_duration_minutes?: number;
-    start_date?: string;
-    end_date?: string;
-    start_time?: string;
-    end_time?: string;
-    meeting_url?: string;
-  }): Promise<TodoItem> {
+  async createTodoAndSync(payload: CreateTodoPayload): Promise<TodoItem> {
     const title = (payload.title || '').trim();
     if (!title) {
       throw new Error('Title cannot be empty');
     }
+
+    const eventType: TodoEventType = payload.event_type || 'task';
 
     if (typeof window !== 'undefined' && useAuthStore.getState().isAuthenticated) {
       const dateStr = payload.start_date || toLocalDateKey(new Date());
@@ -474,18 +463,27 @@ export const todoStorage = {
           description: (payload.description || '').trim() || undefined,
           category: payload.category || 'workout',
           priority: payload.priority || 'medium',
+          event_type: eventType,
           start_date: dateStr,
-          end_date: payload.end_date || dateStr,
+          end_date:
+            eventType === 'habit' ? '2099-12-31' : payload.end_date || dateStr,
           start_time: payload.start_time || undefined,
           end_time: payload.end_time || undefined,
-          target_duration_minutes: Math.max(1, Number(payload.target_duration_minutes) || 25),
+          target_duration_minutes: Math.max(
+            1,
+            Number(payload.target_duration_minutes) || 25
+          ),
           meeting_url: payload.meeting_url?.trim() || undefined,
         });
         if (created?.id) {
-          const allTodos = loadStoredTodos().filter((t) => t.id !== created.id);
-          allTodos.unshift(created);
+          const mergedCreated: TodoItem = {
+            ...created,
+            event_type: created.event_type || eventType,
+          };
+          const allTodos = loadStoredTodos().filter((t) => t.id !== mergedCreated.id);
+          allTodos.unshift(mergedCreated);
           saveStoredTodos(allTodos);
-          return created;
+          return mergedCreated;
         }
       } catch (err) {
         console.warn('Backend create failed, falling back to local storage:', err);
@@ -495,7 +493,11 @@ export const todoStorage = {
     return this.createTodo(payload);
   },
 
-  toggleTodo(id: string, dateStr: string, syncRemote = true): { completed: boolean; todo: TodoItem | null } {
+  toggleTodo(
+    id: string,
+    dateStr: string,
+    syncRemote = true
+  ): { completed: boolean; todo: TodoItem | null } {
     const allTodos = loadStoredTodos();
     const target = allTodos.find((t) => t.id === id);
     if (!target) {
@@ -507,7 +509,11 @@ export const todoStorage = {
 
     const progressMap = loadProgressMap();
     const key = `${id}_${dateStr}`;
-    const wasCompleted = progressMap[key] ? progressMap[key].completed : target.status === 'completed';
+    const wasCompleted = progressMap[key]
+      ? progressMap[key].completed
+      : target.start_date === dateStr
+      ? target.status === 'completed'
+      : false;
     const nowCompleted = !wasCompleted;
 
     const nowIso = new Date().toISOString();
@@ -517,30 +523,36 @@ export const todoStorage = {
     };
     saveProgressMap(progressMap);
 
-    // If marked completed, append to activity log
+    // Log task completion WITHOUT adding fake focus duration_minutes (prevents double-counting!)
     const logs = loadStoredLogs();
     if (nowCompleted) {
       logs.unshift({
         id: generateUUID(),
-        user_id: (typeof window !== 'undefined' && useAuthStore.getState().user?.id) || 'local-user',
+        user_id:
+          (typeof window !== 'undefined' && useAuthStore.getState().user?.id) ||
+          'local-user',
         todo_id: target.id,
         task_title: target.title,
         category: target.category,
         log_date: dateStr,
         started_at: nowIso,
         ended_at: nowIso,
-        duration_minutes: target.target_duration_minutes || 15,
+        duration_minutes: 0,
         session_type: 'task_completed',
         created_at: nowIso,
       });
     } else {
-      // Remove the latest log for this task on this date
-      const idx = logs.findIndex((l) => l.todo_id === id && (l.log_date === dateStr || l.started_at.startsWith(dateStr)));
+      // ONLY remove 'task_completed' log; NEVER delete real Pomodoro / Stopwatch focus logs!
+      const idx = logs.findIndex(
+        (l) =>
+          l.todo_id === id &&
+          l.session_type === 'task_completed' &&
+          (l.log_date === dateStr || l.started_at?.startsWith(dateStr))
+      );
       if (idx !== -1) logs.splice(idx, 1);
     }
     saveStoredLogs(logs);
 
-    // Background sync to backend ONLY if authenticated
     if (syncRemote && typeof window !== 'undefined' && useAuthStore.getState().isAuthenticated) {
       apiClient.post(`/todos/${id}/toggle?date=${dateStr}`).catch(() => {});
     }
@@ -551,10 +563,15 @@ export const todoStorage = {
     };
   },
 
-  async toggleTodoAndSync(id: string, dateStr: string): Promise<{ completed: boolean; todo: TodoItem | null }> {
+  async toggleTodoAndSync(
+    id: string,
+    dateStr: string
+  ): Promise<{ completed: boolean; todo: TodoItem | null }> {
     if (typeof window !== 'undefined' && useAuthStore.getState().isAuthenticated) {
       try {
-        const updated = await apiClient.post<TodoItem>(`/todos/${id}/toggle?date=${dateStr}`);
+        const updated = await apiClient.post<TodoItem>(
+          `/todos/${id}/toggle?date=${dateStr}`
+        );
         this.toggleTodo(id, dateStr, false);
         return {
           completed: updated.status === 'completed',
@@ -565,6 +582,55 @@ export const todoStorage = {
       }
     }
     return this.toggleTodo(id, dateStr, false);
+  },
+
+  recordLocalFocusSession(params: {
+    todoId?: string;
+    taskTitle: string;
+    category?: TodoCategory;
+    durationMinutes: number;
+    sessionType: string;
+    notes?: string;
+    markCompleted?: boolean;
+    date?: string;
+  }): ActivityLogItem {
+    const now = Date.now();
+    const durationMins = Math.max(1, Math.round(params.durationMinutes || 1));
+    const startedAtIso = new Date(now - durationMins * 60_000).toISOString();
+    const endedAtIso = new Date(now).toISOString();
+    const dateStr = params.date || toLocalDateKey(now);
+
+    const logItem: ActivityLogItem = {
+      id: generateUUID(),
+      user_id:
+        (typeof window !== 'undefined' && useAuthStore.getState().user?.id) ||
+        'local-user',
+      todo_id: params.todoId,
+      task_title: params.taskTitle,
+      category: params.category || 'work',
+      log_date: dateStr,
+      started_at: startedAtIso,
+      ended_at: endedAtIso,
+      duration_minutes: durationMins,
+      session_type: params.sessionType,
+      notes: params.notes?.trim() || undefined,
+      created_at: endedAtIso,
+    };
+
+    const logs = loadStoredLogs();
+    logs.unshift(logItem);
+    saveStoredLogs(logs);
+
+    if (params.todoId && params.markCompleted) {
+      const progressMap = loadProgressMap();
+      progressMap[`${params.todoId}_${dateStr}`] = {
+        completed: true,
+        completed_at: endedAtIso,
+      };
+      saveProgressMap(progressMap);
+    }
+
+    return logItem;
   },
 
   updateTodo(
@@ -604,7 +670,10 @@ export const todoStorage = {
       try {
         const updated = await apiClient.put<TodoItem>(`/todos/${id}`, data);
         this.updateTodo(id, data, false);
-        return updated;
+        return {
+          ...updated,
+          event_type: data.event_type || updated.event_type,
+        };
       } catch (err) {
         if (!loadStoredTodos().some((t) => t.id === id)) {
           throw err;
@@ -646,7 +715,9 @@ export const todoStorage = {
   getActivityLogs(dateStr?: string): ActivityLogItem[] {
     const logs = loadStoredLogs();
     if (!dateStr) return logs;
-    return logs.filter((l) => l.log_date === dateStr || l.started_at?.startsWith(dateStr));
+    return logs.filter(
+      (l) => l.log_date === dateStr || l.started_at?.startsWith(dateStr)
+    );
   },
 
   deleteActivityLog(id: string, syncRemote = true): boolean {

@@ -43,12 +43,13 @@ func (h *Handler) handleCreateRoutine(w http.ResponseWriter, r *http.Request, us
 	}
 
 	rot, err := h.createRoutineCmd.Handle(r.Context(), command.CreateRoutineInput{
-		ID:        idPtr,
-		UserID:    userID,
-		Name:      req.Name,
-		Notes:     notesStr,
-		NotesPtr:  req.Notes,
-		Exercises: req.Exercises,
+		ID:                idPtr,
+		UserID:            userID,
+		Name:              req.Name,
+		Notes:             notesStr,
+		NotesPtr:          req.Notes,
+		PreserveRepRanges: req.PreserveRepRanges,
+		Exercises:         req.Exercises,
 	})
 	if err != nil {
 		httpx.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), "ERR_CREATE_ROUTINE")
@@ -70,11 +71,12 @@ func (h *Handler) handleUpdateRoutine(w http.ResponseWriter, r *http.Request, us
 	}
 
 	rot, err := h.updateRoutineCmd.Handle(r.Context(), command.UpdateRoutineInput{
-		UserID:    userID,
-		RoutineID: id,
-		Name:      req.Name,
-		Notes:     req.Notes,
-		Exercises: req.Exercises,
+		UserID:            userID,
+		RoutineID:         id,
+		Name:              req.Name,
+		Notes:             req.Notes,
+		PreserveRepRanges: req.PreserveRepRanges,
+		Exercises:         req.Exercises,
 	})
 	if err != nil {
 		if errors.Is(err, routine.ErrRoutineNotFound) {

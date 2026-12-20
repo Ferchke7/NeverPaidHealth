@@ -122,8 +122,10 @@ func (p *CompositeAIProvider) getCandidateModels(ctx context.Context, key string
 		if key == "" {
 			return
 		}
+		listCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
 		url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models?key=%s", key)
-		req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+		req, err := http.NewRequestWithContext(listCtx, "GET", url, nil)
 		if err != nil {
 			slog.Warn("Failed to create ListModels request", "error", err)
 			return
@@ -156,10 +158,8 @@ func (p *CompositeAIProvider) getCandidateModels(ctx context.Context, key string
 		}
 
 		priorityKeywords := []string{
-			"gemini-3.8-flash",
-			"gemini-3.5-flash",
-			"gemini-flash-latest",
-			"gemini-3.1-flash-lite",
+			"gemini-2.5-flash",
+			"gemini-2.5-flash-lite",
 			"gemini-2.0-flash",
 			"gemini-1.5-flash",
 		}
@@ -177,10 +177,7 @@ func (p *CompositeAIProvider) getCandidateModels(ctx context.Context, key string
 				strings.Contains(name, "deep-research") ||
 				strings.Contains(name, "antigravity") ||
 				strings.Contains(name, "customtools") ||
-				strings.HasPrefix(name, "gemma-") ||
-				name == "gemini-2.5-flash" ||
-				name == "gemini-2.5-pro" ||
-				name == "gemini-2.5-flash-lite" {
+				strings.HasPrefix(name, "gemma-") {
 				continue
 			}
 			if slices.Contains(m.SupportedGenerationMethods, "generateContent") {
@@ -203,8 +200,8 @@ func (p *CompositeAIProvider) getCandidateModels(ctx context.Context, key string
 			}
 		}
 
-		if len(discovered) > 6 {
-			discovered = discovered[:6]
+		if len(discovered) > 4 {
+			discovered = discovered[:4]
 		}
 
 		slog.Info("Filtered active multimodal Gemini models", "count", len(discovered), "models", discovered)
@@ -218,20 +215,30 @@ func (p *CompositeAIProvider) getCandidateModels(ctx context.Context, key string
 	}
 
 	return []string{
-		"gemini-3.8-flash",
-		"gemini-3.5-flash",
-		"gemini-flash-latest",
-		"gemini-3.1-flash-lite",
+		"gemini-2.5-flash",
+		"gemini-2.5-flash-lite",
+		"gemini-2.0-flash",
 	}
 }
 
+const maxTotalFallbackTimeout = 18 * time.Second
+
 func (p *CompositeAIProvider) executeGenerateContent(ctx context.Context, key string, bodyBytes []byte, timeout time.Duration, logTag string) (*geminiResponse, error) {
-	models := p.getCandidateModels(ctx, key)
+	totalCtx, totalCancel := context.WithTimeout(ctx, maxTotalFallbackTimeout)
+	defer totalCancel()
+
+	models := p.getCandidateModels(totalCtx, key)
 	var lastErr error
 
 	for _, model := range models {
+		if err := totalCtx.Err(); err != nil {
+			if lastErr == nil {
+				lastErr = err
+			}
+			break
+		}
 		apiURL := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", model, key)
-		reqCtx, cancel := context.WithTimeout(ctx, timeout)
+		reqCtx, cancel := context.WithTimeout(totalCtx, timeout)
 		httpReq, err := http.NewRequestWithContext(reqCtx, "POST", apiURL, bytes.NewReader(bodyBytes))
 		if err != nil {
 			cancel()

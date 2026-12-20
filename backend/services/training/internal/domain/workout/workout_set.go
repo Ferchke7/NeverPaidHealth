@@ -7,15 +7,15 @@ import (
 )
 
 type WorkoutSet struct {
-	id              uuid.UUID
-	setNumber       int
-	setType         measure.SetType
-	weight          measure.Weight
-	reps            measure.Reps
-	rpe             *measure.RPE
-	duration        *measure.Duration
-	completed       bool
-	calculatedE1RM  *measure.Weight
+	id             uuid.UUID
+	setNumber      int
+	setType        measure.SetType
+	weight         measure.Weight
+	reps           measure.Reps
+	rpe            *measure.RPE
+	duration       *measure.Duration
+	completed      bool
+	calculatedE1RM *measure.Weight
 }
 
 func NewWorkoutSet(
@@ -26,7 +26,12 @@ func NewWorkoutSet(
 	reps measure.Reps,
 	rpe *measure.RPE,
 	duration *measure.Duration,
+	completed ...bool,
 ) *WorkoutSet {
+	isCompleted := false
+	if len(completed) > 0 {
+		isCompleted = completed[0]
+	}
 	e1rm := calc.CalculateE1RM(weight, reps)
 
 	return &WorkoutSet{
@@ -37,7 +42,7 @@ func NewWorkoutSet(
 		reps:           reps,
 		rpe:            rpe,
 		duration:       duration,
-		completed:      false,
+		completed:      isCompleted,
 		calculatedE1RM: e1rm,
 	}
 }
@@ -66,23 +71,34 @@ func ReconstituteSet(
 	}
 }
 
-func (s *WorkoutSet) ID() uuid.UUID { return s.id }
-func (s *WorkoutSet) SetNumber() int { return s.setNumber }
-func (s *WorkoutSet) SetType() measure.SetType { return s.setType }
-func (s *WorkoutSet) Weight() measure.Weight { return s.weight }
-func (s *WorkoutSet) Reps() measure.Reps { return s.reps }
-func (s *WorkoutSet) RPE() *measure.RPE { return s.rpe }
-func (s *WorkoutSet) Duration() *measure.Duration { return s.duration }
-func (s *WorkoutSet) Completed() bool { return s.completed }
+func (s *WorkoutSet) ID() uuid.UUID                   { return s.id }
+func (s *WorkoutSet) SetNumber() int                  { return s.setNumber }
+func (s *WorkoutSet) SetType() measure.SetType        { return s.setType }
+func (s *WorkoutSet) Weight() measure.Weight          { return s.weight }
+func (s *WorkoutSet) Reps() measure.Reps              { return s.reps }
+func (s *WorkoutSet) RPE() *measure.RPE               { return s.rpe }
+func (s *WorkoutSet) Duration() *measure.Duration     { return s.duration }
+func (s *WorkoutSet) Completed() bool                 { return s.completed }
 func (s *WorkoutSet) CalculatedE1RM() *measure.Weight { return s.calculatedE1RM }
 
-func (s *WorkoutSet) Update(weight measure.Weight, reps measure.Reps, rpe *measure.RPE, setType measure.SetType, completed bool) {
+func (s *WorkoutSet) Update(weight measure.Weight, reps measure.Reps, rpe *measure.RPE, duration *measure.Duration, setType measure.SetType, completed bool) {
+	s.UpdateForMeasurement("weight_reps", weight, reps, rpe, duration, setType, completed)
+}
+
+func (s *WorkoutSet) UpdateForMeasurement(measurementType string, weight measure.Weight, reps measure.Reps, rpe *measure.RPE, duration *measure.Duration, setType measure.SetType, completed bool) {
 	s.weight = weight
 	s.reps = reps
 	s.rpe = rpe
+	if duration != nil {
+		s.duration = duration
+	}
 	s.setType = setType
 	s.completed = completed
-	s.calculatedE1RM = calc.CalculateE1RM(weight, reps)
+	s.calculatedE1RM = calc.CalculateE1RMForType(measurementType, weight, reps)
+}
+
+func (s *WorkoutSet) RecalculateE1RMForType(measurementType string) {
+	s.calculatedE1RM = calc.CalculateE1RMForType(measurementType, s.weight, s.reps)
 }
 
 func (s *WorkoutSet) MarkCompleted(completed bool) {

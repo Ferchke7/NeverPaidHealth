@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import * as echarts from 'echarts';
+import { useThemeStore } from '../lib/theme/themeStore.ts';
 
 export interface EChartsReactProps {
   option: echarts.EChartsOption;
@@ -18,6 +19,7 @@ export const EChartsReact: React.FC<EChartsReactProps> = ({
 }) => {
   const chartRef = useRef<HTMLDivElement>(null);
   const chartInstance = useRef<echarts.ECharts | null>(null);
+  const theme = useThemeStore((s) => s.theme);
 
   useEffect(() => {
     if (!chartRef.current) return;
@@ -38,11 +40,12 @@ export const EChartsReact: React.FC<EChartsReactProps> = ({
     }
 
     if (loading) {
+      const isDark = theme === 'dark';
       chart.showLoading({
         text: '...',
-        color: '#7C3AED',
-        textColor: '#5A5575',
-        maskColor: 'rgba(244, 243, 250, 0.75)',
+        color: isDark ? '#B59AFF' : '#6D39CD',
+        textColor: isDark ? '#9CA0AE' : '#5B6072',
+        maskColor: isDark ? 'rgba(16, 17, 20, 0.72)' : 'rgba(250, 250, 252, 0.75)',
       });
     } else {
       chart.hideLoading();
@@ -63,7 +66,7 @@ export const EChartsReact: React.FC<EChartsReactProps> = ({
       window.removeEventListener('resize', handleWindowResize);
       resizeObserver.disconnect();
     };
-  }, [option, loading, onEvents]);
+  }, [option, loading, onEvents, theme]);
 
   useEffect(() => {
     return () => {

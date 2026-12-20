@@ -1,8 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import * as echarts from 'echarts';
 import { EChartsReact } from '../../../shared/ui/EChartsReact.tsx';
+import { Card, Badge } from '../../../shared/ui/card.tsx';
+import { Tabs } from '../../../shared/ui/tabs.tsx';
 import { kgToLb } from '../../../shared/lib/units.ts';
 import { useTranslation } from '../../../shared/lib/i18n/i18n.ts';
+import { useThemeStore } from '../../../shared/lib/theme/themeStore.ts';
 
 export interface BodyTrendPoint {
   date: string;
@@ -43,6 +46,9 @@ export const BodyWeightTrendChart: React.FC<BodyWeightTrendChartProps> = ({
   className = '',
 }) => {
   const { t, language } = useTranslation();
+  const theme = useThemeStore((s) => s.theme);
+  const isDark = theme === 'dark';
+
   const [internalMode, setInternalMode] = useState<BodyChartMode>('weight');
   const activeMode = controlledMode ?? internalMode;
   const setMode = (next: BodyChartMode) => {
@@ -91,17 +97,24 @@ export const BodyWeightTrendChart: React.FC<BodyWeightTrendChartProps> = ({
     activeMode === 'weight'
       ? sortedPoints.length
       : activeMode === 'girths'
-      ? girthsLogs.length
-      : bodyFatLogs.length;
+        ? girthsLogs.length
+        : bodyFatLogs.length;
 
   const option = useMemo<echarts.EChartsOption>(() => {
+    const surface = isDark ? '#181A20' : '#FFFFFF';
+    const border = isDark ? '#2C2F38' : '#E2E4EC';
+    const ink = isDark ? '#F5F6FA' : '#15161B';
+    const sec = isDark ? '#9CA0AE' : '#5B6072';
+    const accent = isDark ? '#B59AFF' : '#6D39CD';
+    const ok = isDark ? '#5CE0B2' : '#067A57';
+
     const emptyOption = (): echarts.EChartsOption => ({
       backgroundColor: 'transparent',
       title: {
         text: t('body.noTrendPoints'),
         left: 'center',
         top: 'center',
-        textStyle: { color: '#6B7280', fontSize: 13, fontWeight: 'normal' },
+        textStyle: { color: sec, fontSize: 13, fontWeight: 'normal' },
       },
     });
 
@@ -116,11 +129,11 @@ export const BodyWeightTrendChart: React.FC<BodyWeightTrendChartProps> = ({
         name: string;
         color: string;
       }> = [
-        { key: 'waist_cm', name: t('body.waistCm'), color: '#6D28D9' },
-        { key: 'chest_cm', name: t('body.chestCm'), color: '#1B1145' },
-        { key: 'arms_cm', name: t('body.armsCm'), color: '#0891B2' },
-        { key: 'thighs_cm', name: t('body.hipsCm'), color: '#10B981' },
-        { key: 'neck_cm', name: t('body.neckCm'), color: '#EA580C' },
+        { key: 'waist_cm', name: t('body.waistCm'), color: accent },
+        { key: 'chest_cm', name: t('body.chestCm'), color: ok },
+        { key: 'arms_cm', name: t('body.armsCm'), color: '#38BDF8' },
+        { key: 'thighs_cm', name: t('body.hipsCm'), color: '#F59E0B' },
+        { key: 'neck_cm', name: t('body.neckCm'), color: '#FB7185' },
       ];
 
       const seriesList = defs
@@ -138,36 +151,36 @@ export const BodyWeightTrendChart: React.FC<BodyWeightTrendChartProps> = ({
 
       return {
         backgroundColor: 'transparent',
-        animationDuration: 450,
+        animationDuration: 400,
         tooltip: {
           trigger: 'axis',
-          backgroundColor: '#FFFFFF',
-          borderColor: '#ECEAF6',
+          backgroundColor: surface,
+          borderColor: border,
           borderWidth: 1,
           borderRadius: 12,
-          textStyle: { color: '#1E1B4B', fontSize: 12 },
+          textStyle: { color: ink, fontSize: 12 },
         },
         legend: {
           top: 0,
           right: 0,
-          textStyle: { color: '#6B7280', fontSize: 11 },
+          textStyle: { color: sec, fontSize: 11 },
         },
         grid: { left: '2%', right: '4%', bottom: '4%', top: '18%', containLabel: true },
         xAxis: {
           type: 'category',
           data: dates,
           boundaryGap: false,
-          axisLine: { lineStyle: { color: '#ECEAF6' } },
+          axisLine: { lineStyle: { color: border } },
           axisTick: { show: false },
-          axisLabel: { color: '#6B7280', fontSize: 10, fontFamily: 'monospace' },
+          axisLabel: { color: sec, fontSize: 10 },
         },
         yAxis: {
           type: 'value',
           scale: true,
           axisLine: { show: false },
           axisTick: { show: false },
-          axisLabel: { color: '#6B7280', fontSize: 10, fontFamily: 'monospace', formatter: '{value} cm' },
-          splitLine: { lineStyle: { color: '#ECEAF6', type: 'dashed' } },
+          axisLabel: { color: sec, fontSize: 10, formatter: '{value} cm' },
+          splitLine: { lineStyle: { color: border, type: 'dashed' } },
         },
         series: seriesList,
       };
@@ -181,14 +194,14 @@ export const BodyWeightTrendChart: React.FC<BodyWeightTrendChartProps> = ({
       const values = bodyFatLogs.map((l) => Math.round((l.body_fat_percentage || 0) * 10) / 10);
       return {
         backgroundColor: 'transparent',
-        animationDuration: 450,
+        animationDuration: 400,
         tooltip: {
           trigger: 'axis',
-          backgroundColor: '#FFFFFF',
-          borderColor: '#ECEAF6',
+          backgroundColor: surface,
+          borderColor: border,
           borderWidth: 1,
           borderRadius: 12,
-          textStyle: { color: '#1E1B4B', fontSize: 12 },
+          textStyle: { color: ink, fontSize: 12 },
           valueFormatter: (val) => `${val}%`,
         },
         grid: { left: '2%', right: '4%', bottom: '4%', top: '14%', containLabel: true },
@@ -196,17 +209,17 @@ export const BodyWeightTrendChart: React.FC<BodyWeightTrendChartProps> = ({
           type: 'category',
           data: dates,
           boundaryGap: false,
-          axisLine: { lineStyle: { color: '#ECEAF6' } },
+          axisLine: { lineStyle: { color: border } },
           axisTick: { show: false },
-          axisLabel: { color: '#6B7280', fontSize: 10, fontFamily: 'monospace' },
+          axisLabel: { color: sec, fontSize: 10 },
         },
         yAxis: {
           type: 'value',
           scale: true,
           axisLine: { show: false },
           axisTick: { show: false },
-          axisLabel: { color: '#6B7280', fontSize: 10, fontFamily: 'monospace', formatter: '{value}%' },
-          splitLine: { lineStyle: { color: '#ECEAF6', type: 'dashed' } },
+          axisLabel: { color: sec, fontSize: 10, formatter: '{value}%' },
+          splitLine: { lineStyle: { color: border, type: 'dashed' } },
         },
         series: [
           {
@@ -215,15 +228,14 @@ export const BodyWeightTrendChart: React.FC<BodyWeightTrendChartProps> = ({
             data: values,
             smooth: 0.3,
             symbolSize: 6,
-            itemStyle: { color: '#6D28D9', borderColor: '#FFFFFF', borderWidth: 1.5 },
-            lineStyle: { width: 2.5, color: '#6D28D9' },
-            areaStyle: { color: 'rgba(109, 40, 217, 0.12)' },
+            itemStyle: { color: accent, borderColor: surface, borderWidth: 1.5 },
+            lineStyle: { width: 2.5, color: accent },
+            areaStyle: { color: isDark ? 'rgba(181,154,255,0.12)' : 'rgba(109,57,205,0.10)' },
           },
         ],
       };
     }
 
-    // Default: Weight & 7d SMA
     if (sortedPoints.length === 0) return emptyOption();
 
     const dates = sortedPoints.map((p) => {
@@ -243,13 +255,14 @@ export const BodyWeightTrendChart: React.FC<BodyWeightTrendChartProps> = ({
     });
 
     const unitLabel = unitPref.toUpperCase();
-    const smaLabel = language === 'uz' ? 'SMA 7k' : language === 'en' ? '7-Day SMA' : 'Тренд · SMA 7';
-    const dailyLabel = language === 'uz' ? 'Kunlik vazn' : language === 'en' ? 'Daily Weight' : 'Замер дня';
-    const targetLabelText = language === 'uz' ? 'Maqsad' : language === 'en' ? 'Target' : 'Цель';
+    const smaLabel = t('charts.sma7d');
+    const dailyLabel = t('charts.dailyWeight');
+    const targetLabelText = t('body.goal');
 
-    const targetVal = targetWeightKg
-      ? Math.round((unitPref === 'lb' ? kgToLb(targetWeightKg) : targetWeightKg) * 10) / 10
-      : null;
+    const targetVal =
+      targetWeightKg && targetWeightKg > 0
+        ? Math.round((unitPref === 'lb' ? kgToLb(targetWeightKg) : targetWeightKg) * 10) / 10
+        : null;
 
     const seriesList: any[] = [
       {
@@ -258,8 +271,8 @@ export const BodyWeightTrendChart: React.FC<BodyWeightTrendChartProps> = ({
         data: dailyWeights,
         symbol: 'circle',
         symbolSize: 5,
-        itemStyle: { color: '#94A3B8', borderColor: '#FFFFFF', borderWidth: 1 },
-        lineStyle: { width: 1.5, color: '#94A3B8', type: 'dotted' },
+        itemStyle: { color: sec, borderColor: surface, borderWidth: 1 },
+        lineStyle: { width: 1.5, color: sec, type: 'dotted' },
       },
       {
         name: smaLabel,
@@ -269,10 +282,10 @@ export const BodyWeightTrendChart: React.FC<BodyWeightTrendChartProps> = ({
         symbol: 'none',
         lineStyle: {
           width: 2.5,
-          color: '#6D28D9',
+          color: accent,
         },
         areaStyle: {
-          color: 'rgba(109, 40, 217, 0.12)',
+          color: isDark ? 'rgba(181,154,255,0.12)' : 'rgba(109,57,205,0.10)',
         },
       },
     ];
@@ -285,12 +298,11 @@ export const BodyWeightTrendChart: React.FC<BodyWeightTrendChartProps> = ({
         markLine: {
           symbol: 'none',
           data: [{ yAxis: targetVal, name: targetLabelText }],
-          lineStyle: { color: '#10B981', type: 'dashed', width: 1.5 },
+          lineStyle: { color: ok, type: 'dashed', width: 1.5 },
           label: {
             formatter: `${targetLabelText}: ${targetVal} ${unitLabel}`,
-            color: '#059669',
+            color: ok,
             fontSize: 10,
-            fontFamily: 'monospace',
           },
         },
       });
@@ -298,17 +310,18 @@ export const BodyWeightTrendChart: React.FC<BodyWeightTrendChartProps> = ({
 
     return {
       backgroundColor: 'transparent',
-      animationDuration: 450,
+      animationDuration: 400,
       tooltip: {
         trigger: 'axis',
-        backgroundColor: '#FFFFFF',
-        borderColor: '#ECEAF6',
+        backgroundColor: surface,
+        borderColor: border,
         borderWidth: 1,
         borderRadius: 12,
         padding: [10, 12],
+        textStyle: { color: ink, fontSize: 12 },
         axisPointer: {
           type: 'line',
-          lineStyle: { color: '#DDD6FE', width: 1, type: 'dashed' },
+          lineStyle: { color: border, width: 1, type: 'dashed' },
         },
         formatter: (params: any) => {
           if (!Array.isArray(params) || params.length === 0) return '';
@@ -319,18 +332,18 @@ export const BodyWeightTrendChart: React.FC<BodyWeightTrendChartProps> = ({
 
           return `
             <div style="font-family: inherit; min-width: 145px;">
-              <div style="font-size: 11px; color: #6B7280; margin-bottom: 4px;">
+              <div style="font-size: 11px; color: ${sec}; margin-bottom: 4px;">
                 ${point.date}
               </div>
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 2px;">
-                <span style="font-size: 11px; color: #1E1B4B;">${smaLabel}:</span>
-                <span style="font-size: 12px; font-weight: 700; color: #6D28D9; font-family: monospace;">
+                <span style="font-size: 11px; color: ${ink};">${smaLabel}:</span>
+                <span style="font-size: 12px; font-weight: 700; color: ${accent};">
                   ${sWeight} ${unitLabel}
                 </span>
               </div>
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px;">
-                <span style="font-size: 11px; color: #6B7280;">${dailyLabel}:</span>
-                <span style="font-size: 12px; font-weight: 600; color: #1E1B4B; font-family: monospace;">
+                <span style="font-size: 11px; color: ${sec};">${dailyLabel}:</span>
+                <span style="font-size: 12px; font-weight: 600; color: ${ink};">
                   ${dWeight} ${unitLabel}
                 </span>
               </div>
@@ -341,7 +354,7 @@ export const BodyWeightTrendChart: React.FC<BodyWeightTrendChartProps> = ({
       legend: {
         top: 0,
         right: 0,
-        textStyle: { color: '#6B7280', fontSize: 11 },
+        textStyle: { color: sec, fontSize: 11 },
         data: [smaLabel, dailyLabel],
       },
       grid: {
@@ -355,12 +368,11 @@ export const BodyWeightTrendChart: React.FC<BodyWeightTrendChartProps> = ({
         type: 'category',
         data: dates,
         boundaryGap: false,
-        axisLine: { lineStyle: { color: '#ECEAF6' } },
+        axisLine: { lineStyle: { color: border } },
         axisTick: { show: false },
         axisLabel: {
-          color: '#6B7280',
+          color: sec,
           fontSize: 10,
-          fontFamily: 'monospace',
           margin: 10,
         },
       },
@@ -370,65 +382,51 @@ export const BodyWeightTrendChart: React.FC<BodyWeightTrendChartProps> = ({
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: {
-          color: '#6B7280',
+          color: sec,
           fontSize: 10,
-          fontFamily: 'monospace',
           formatter: `{value} ${unitLabel}`,
         },
         splitLine: {
           lineStyle: {
-            color: '#ECEAF6',
+            color: border,
             type: 'dashed',
           },
         },
       },
       series: seriesList,
     };
-  }, [activeMode, sortedPoints, girthsLogs, bodyFatLogs, targetWeightKg, unitPref, locale, language, t]);
-
-  const tabs: Array<{ id: BodyChartMode; label: string }> = [
-    { id: 'weight', label: t('body.tabWeight') },
-    { id: 'girths', label: t('body.tabGirths') },
-    { id: 'bodyfat', label: t('body.tabBodyFat') },
-  ];
+  }, [activeMode, sortedPoints, girthsLogs, bodyFatLogs, targetWeightKg, unitPref, locale, language, t, isDark]);
 
   return (
-    <div className={`bg-white rounded-[22px] border border-[#ECEAF6] p-4 sm:p-5 space-y-4 royal-card-shadow ${className}`}>
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#ECEAF6]">
+    <Card className={`p-4 sm:p-5 space-y-4 ${className}`}>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--border-subtle)]">
         <div className="flex items-center gap-2.5">
-          <h3 className="text-base font-bold text-[#1E1B4B] tracking-tight">
+          <h3 className="text-base font-bold text-[var(--text-primary)] tracking-[-0.02em]">
             {t('body.weightDynamics')}
           </h3>
-          <span className="px-2 py-0.5 rounded-[8px] bg-[#F0EFFE] border border-[#DDD6FE] text-[11px] font-mono tabular-nums font-bold text-[#6D28D9]">
+          <Badge variant="brand" size="sm" className="tabular-nums">
             {entryCount}
-          </span>
+          </Badge>
         </div>
 
-        <div className="inline-flex rounded-[12px] bg-[#F4F3FA] border border-[#ECEAF6] p-1 gap-1 self-start sm:self-auto">
-          {tabs.map((tab) => {
-            const isSelected = activeMode === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setMode(tab.id)}
-                className={`min-h-[38px] px-3 py-1.5 rounded-[9px] text-xs font-semibold transition-colors cursor-pointer ${
-                  isSelected
-                    ? 'bg-white text-[#6D28D9] shadow-xs'
-                    : 'text-[#6B7280] hover:text-[#1E1B4B]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
+        <div className="w-full sm:w-auto sm:min-w-[260px]">
+          <Tabs
+            size="sm"
+            selectedKey={activeMode}
+            onSelectionChange={(k) => setMode(k as BodyChartMode)}
+            tabs={[
+              { id: 'weight', label: t('body.tabWeight') },
+              { id: 'girths', label: t('body.tabGirths') },
+              { id: 'bodyfat', label: t('body.tabBodyFat') },
+            ]}
+          />
         </div>
       </div>
 
       <EChartsReact
         option={option}
-        style={{ height: '290px', width: '100%' }}
+        style={{ height: '270px', width: '100%' }}
       />
-    </div>
+    </Card>
   );
 };

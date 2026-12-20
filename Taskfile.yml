@@ -15,7 +15,7 @@ tasks:
     desc: Run all Go unit tests across all backend services
     dir: backend
     cmds:
-      - go test -v ./pkg/... ./gateway/... ./services/identity/... ./services/exercise/... ./services/training/... ./services/progress/... ./services/body/... ./services/coach/... ./archtest/...
+      - go test -v ./pkg/... ./gateway/... ./services/identity/... ./services/exercise/... ./services/training/... ./services/progress/... ./services/body/... ./services/coach/... ./services/todo/... ./archtest/...
 
   test:fe:
     desc: Run frontend unit tests with Vitest

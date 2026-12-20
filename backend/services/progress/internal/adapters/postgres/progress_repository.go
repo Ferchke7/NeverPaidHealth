@@ -31,17 +31,19 @@ func (r *ProgressRepository) Get(ctx context.Context, userID, exerciseID uuid.UU
 }
 
 func (r *ProgressRepository) GetByName(ctx context.Context, userID uuid.UUID, exerciseName string) (*record.ExerciseRecordBook, error) {
+	norm := record.NormalizeExerciseName(exerciseName)
 	query := `
 		SELECT id, user_id, exercise_id, exercise_name, best_weight_kg, best_e1rm_kg, max_volume_set_kg, max_reps, records, updated_at
 		FROM record_books
 		WHERE user_id = $1 AND (
 			LOWER(TRIM(exercise_name)) = LOWER(TRIM($2)) OR
-			exercise_name ILIKE $2
+			exercise_name ILIKE $2 OR
+			($3 <> '' AND regexp_replace(LOWER(exercise_name), '[^a-zа-яё0-9]+', '', 'g') = $3)
 		)
-		ORDER BY best_weight_kg DESC
+		ORDER BY best_e1rm_kg DESC, best_weight_kg DESC, updated_at DESC
 		LIMIT 1
 	`
-	row := r.pool.QueryRow(ctx, query, userID, exerciseName)
+	row := r.pool.QueryRow(ctx, query, userID, exerciseName, norm)
 	return scanRecordBook(row)
 }
 

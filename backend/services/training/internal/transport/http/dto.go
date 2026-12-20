@@ -19,6 +19,11 @@ type setActiveProgramReq struct {
 	UserProgramID string `json:"user_program_id"`
 }
 
+type setActiveProgramDayReq struct {
+	DayIndex        *int `json:"day_index"`
+	CurrentDayIndex *int `json:"current_day_index,omitempty"`
+}
+
 type startWorkoutReq struct {
 	ID            *string             `json:"id,omitempty"`
 	RoutineID     *string             `json:"routine_id,omitempty"`
@@ -34,7 +39,9 @@ type updateWorkoutReq struct {
 }
 
 type addExerciseReq struct {
-	ExerciseID string `json:"exercise_id"`
+	ExerciseID      string `json:"exercise_id"`
+	ExerciseName    string `json:"exercise_name,omitempty"`
+	MeasurementType string `json:"measurement_type,omitempty"`
 }
 
 type logSetReq struct {
@@ -43,6 +50,7 @@ type logSetReq struct {
 	Reps            int      `json:"reps"`
 	RPE             *float64 `json:"rpe,omitempty"`
 	DurationSeconds *int     `json:"duration_seconds,omitempty"`
+	Completed       *bool    `json:"completed,omitempty"`
 }
 
 type updateSetReq struct {
@@ -55,10 +63,11 @@ type updateSetReq struct {
 }
 
 type createRoutineReq struct {
-	ID        *string                        `json:"id,omitempty"`
-	Name      string                         `json:"name"`
-	Notes     *string                        `json:"notes,omitempty"`
-	Exercises []command.RoutineExerciseInput `json:"exercises"`
+	ID                *string                        `json:"id,omitempty"`
+	Name              string                         `json:"name"`
+	Notes             *string                        `json:"notes,omitempty"`
+	PreserveRepRanges bool                           `json:"preserve_rep_ranges,omitempty"`
+	Exercises         []command.RoutineExerciseInput `json:"exercises"`
 }
 
 type reorderRoutinesReq struct {
@@ -100,25 +109,32 @@ func mapProgramDTO(p *program.Program) map[string]any {
 		})
 	}
 
+	var sourceIDStr *string
+	if p.SourceProgramID() != nil {
+		s := p.SourceProgramID().String()
+		sourceIDStr = &s
+	}
+
 	return map[string]any{
-		"id":             p.ID().String(),
-		"user_id":        p.UserID().String(),
-		"name":           p.Name(),
-		"description":    p.Description(),
-		"split_type":     string(p.SplitType()),
-		"days_per_week":  p.DaysPerWeek(),
-		"level":          string(p.Level()),
+		"id":                p.ID().String(),
+		"user_id":           p.UserID().String(),
+		"source_program_id": sourceIDStr,
+		"name":              p.Name(),
+		"description":       p.Description(),
+		"split_type":        string(p.SplitType()),
+		"days_per_week":     p.DaysPerWeek(),
+		"level":             string(p.Level()),
 		"is_public":         p.IsPublic(),
 		"author_name":       p.AuthorName(),
 		"author_avatar_url": p.AuthorAvatarURL(),
 		"likes_count":       p.LikesCount(),
-		"installs_count": p.InstallsCount(),
-		"rating_avg":     p.RatingAvg(),
-		"reviews_count":  p.ReviewsCount(),
-		"comments_count": p.CommentsCount(),
-		"days":           daysList,
-		"created_at":     p.CreatedAt().Format("2006-01-02T15:04:05Z07:00"),
-		"updated_at":     p.UpdatedAt().Format("2006-01-02T15:04:05Z07:00"),
+		"installs_count":    p.InstallsCount(),
+		"rating_avg":        p.RatingAvg(),
+		"reviews_count":     p.ReviewsCount(),
+		"comments_count":    p.CommentsCount(),
+		"days":              daysList,
+		"created_at":        p.CreatedAt().Format("2006-01-02T15:04:05Z07:00"),
+		"updated_at":        p.UpdatedAt().Format("2006-01-02T15:04:05Z07:00"),
 	}
 }
 
@@ -222,13 +238,15 @@ func mapSetDTO(s *workout.WorkoutSet) map[string]any {
 func mapRoutineDTO(r *routine.Routine) map[string]any {
 	exList := make([]any, 0)
 	for _, ex := range r.Exercises() {
+		_, mt := workout.ResolveExerciseMeta(ex.ExerciseID(), ex.ExerciseName(), ex.MeasurementType())
 		exList = append(exList, map[string]any{
-			"exercise_id":     ex.ExerciseID().String(),
-			"exercise_name":   ex.ExerciseName(),
-			"order_index":     ex.OrderIndex(),
-			"target_sets":     ex.TargetSets(),
-			"target_reps_min": ex.TargetRepsMin(),
-			"target_reps_max": ex.TargetRepsMax(),
+			"exercise_id":      ex.ExerciseID().String(),
+			"exercise_name":    ex.ExerciseName(),
+			"measurement_type": mt,
+			"order_index":      ex.OrderIndex(),
+			"target_sets":      ex.TargetSets(),
+			"target_reps_min":  ex.TargetRepsMin(),
+			"target_reps_max":  ex.TargetRepsMax(),
 		})
 	}
 	return map[string]any{

@@ -40,14 +40,20 @@ tags:
     description: Anthropometric tracking, bodyweight logs, BMI, and TDEE caloric calculators.
   - name: AI Strength Coach
     description: CNS recovery modeling, progressive overload prescriptions, and interactive sports science consultations.
+  - name: Nutrition
+    description: Daily macro tracking, AI food analysis, meal logging, and hydration tracking.
 
 paths:
   /nutrition/today:
     $ref: './nutrition.yaml#/paths/~1nutrition~1today'
+  /nutrition/daily:
+    $ref: './nutrition.yaml#/paths/~1nutrition~1daily'
   /nutrition/meals:
     $ref: './nutrition.yaml#/paths/~1nutrition~1meals'
   /nutrition/meals/{id}:
     $ref: './nutrition.yaml#/paths/~1nutrition~1meals~1{id}'
+  /nutrition/water:
+    $ref: './nutrition.yaml#/paths/~1nutrition~1water'
   # =========================================================================
   # 1. AUTH & IDENTITY
   # =========================================================================
@@ -101,6 +107,66 @@ paths:
         '401':
           $ref: '#/components/responses/UnauthorizedError'
 
+  /auth/refresh:
+    post:
+      tags:
+        - Auth & Identity
+      summary: Refresh Access Session
+      description: Validates the active session cookie or Bearer token and issues a fresh JWT access token.
+      operationId: refreshSession
+      security: []
+      responses:
+        '200':
+          description: Refreshed session credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /me:
+    get:
+      tags:
+        - Auth & Identity
+      summary: Get Current Athlete Profile
+      operationId: getMe
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Athlete profile details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+    put:
+      tags:
+        - Auth & Identity
+      summary: Update Current Athlete Profile & Goals
+      operationId: updateMe
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProfileRequest'
+      responses:
+        '200':
+          description: Updated athlete profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
   /profile/me:
     get:
       tags:
@@ -117,6 +183,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserProfile'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+    put:
+      tags:
+        - Auth & Identity
+      summary: Update Current Athlete Profile & Goals
+      operationId: updateProfile
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProfileRequest'
+      responses:
+        '200':
+          description: Updated athlete profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
 
@@ -560,6 +650,151 @@ paths:
         '404':
           $ref: '#/components/responses/NotFoundError'
 
+  /workouts/{id}/sets/{setId}:
+    put:
+      tags:
+        - Workouts
+      summary: Update Set by Workout ID
+      operationId: updateWorkoutSetByWorkoutId
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: setId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LogSetRequest'
+      responses:
+        '200':
+          description: Updated workout set
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkoutSet'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+    delete:
+      tags:
+        - Workouts
+      summary: Delete Set by Workout ID
+      operationId: deleteWorkoutSetByWorkoutId
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: setId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Set deleted
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /programs/active:
+    delete:
+      tags:
+        - Routines
+      summary: Deactivate Active Program
+      operationId: deactivateActiveProgram
+      security:
+        - BearerAuth: []
+      responses:
+        '204':
+          description: Active program deactivated
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /programs/active/day:
+    put:
+      tags:
+        - Routines
+      summary: Set Active Program Day Index
+      operationId: setActiveProgramDay
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [day_index]
+              properties:
+                day_index:
+                  type: integer
+                  minimum: 0
+      responses:
+        '200':
+          description: Updated active program day index
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  current_day_index:
+                    type: integer
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /programs/active/advance:
+    post:
+      tags:
+        - Routines
+      summary: Advance Active Program Day Index
+      operationId: advanceActiveProgramDay
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Advanced active program day index
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  current_day_index:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
   /workouts/active/finish:
     post:
       tags:
@@ -882,12 +1117,14 @@ components:
       type: object
       required:
         - access_token
-        - token_type
         - user
       properties:
         access_token:
           type: string
           example: "eyJhbGciOiJFUzI1NiIs..."
+        expires_in:
+          type: integer
+          example: 604800
         token_type:
           type: string
           example: "Bearer"
@@ -923,9 +1160,73 @@ components:
           type: string
           enum: [kg, lb]
           example: "kg"
+        height_cm:
+          type: number
+          example: 180.0
+        age:
+          type: integer
+          example: 28
+        gender:
+          type: string
+          example: "male"
+        target_weight_kg:
+          type: number
+          example: 82.0
+        calorie_target:
+          type: integer
+          example: 2500
+        protein_target_g:
+          type: number
+          example: 170.0
+        carbs_target_g:
+          type: number
+          example: 280.0
+        fat_target_g:
+          type: number
+          example: 70.0
+        water_goal_ml:
+          type: integer
+          example: 2500
+        bar_weight_kg:
+          type: number
+          example: 20.0
+        created_at:
+          type: string
+          format: date-time
         is_pro:
           type: boolean
           example: true
+
+    UpdateProfileRequest:
+      type: object
+      properties:
+        display_name:
+          type: string
+        avatar_url:
+          type: string
+        unit_preference:
+          type: string
+          enum: [kg, lb]
+        height_cm:
+          type: number
+        age:
+          type: integer
+        gender:
+          type: string
+        target_weight_kg:
+          type: number
+        calorie_target:
+          type: integer
+        protein_target_g:
+          type: number
+        carbs_target_g:
+          type: number
+        fat_target_g:
+          type: number
+        water_goal_ml:
+          type: integer
+        bar_weight_kg:
+          type: number
 
     UpdateUnitPreferenceRequest:
       type: object
@@ -1173,7 +1474,14 @@ components:
           example: 100.0
         reps:
           type: integer
+          minimum: 0
+          maximum: 10000
           example: 10
+        duration_seconds:
+          type:
+            - integer
+            - "null"
+          example: 60
         rpe:
           type:
             - number
@@ -1219,7 +1527,14 @@ components:
           example: 80.0
         reps:
           type: integer
+          minimum: 0
+          maximum: 10000
           example: 12
+        duration_seconds:
+          type:
+            - integer
+            - "null"
+          example: 60
         rpe:
           type:
             - number

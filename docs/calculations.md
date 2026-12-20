@@ -23,9 +23,10 @@ Where:
 - $r$ is the number of repetitions completed.
 
 ### Rules & Boundary Conditions:
-1. If $r = 1$, then $\text{e1RM} = w$ (exact weight lifted).
-2. If $r > 12$, calculation is considered unreliable; $\text{e1RM} = \text{nil} / \text{null}$.
-3. Result is rounded to 1 decimal place ($0.1\text{ kg}$).
+1. If $w \le 0$ (e.g., unweighted bodyweight sets) or the exercise measurement type is `duration` or `distance_duration`, $\text{e1RM} = \text{nil} / \text{null}$.
+2. If $r = 1$, then $\text{e1RM} = w$ (exact weight lifted).
+3. If $r < 1$ or $r > 12$, calculation is considered unreliable; $\text{e1RM} = \text{nil} / \text{null}$.
+4. Result is rounded to 1 decimal place ($0.1\text{ kg}$).
 
 ---
 
@@ -35,7 +36,8 @@ $$\text{Total Volume} = \sum_{s \in S_{\text{valid}}} (w_s \times r_s)$$
 Where $S_{\text{valid}}$ is the set of all sets in the workout satisfying:
 1. $s.\text{completed} == \text{true}$
 2. $s.\text{set\_type} \ne \text{SetTypeWarmup}$
-3. For bodyweight exercises, $w_s$ is only the additional added weight (defaulting to 0 kg if bodyweight only).
+3. Exercise measurement type is strength-based (`weight_reps` or `bodyweight_reps`). Cardio and isometric exercises (`duration`, `distance_duration`) contribute $0\text{ kg}$ to lifting tonnage, though their completed non-warmup sets still count toward workout completion.
+4. For bodyweight exercises, $w_s$ is only the additional added weight (defaulting to 0 kg if bodyweight only).
 
 ---
 

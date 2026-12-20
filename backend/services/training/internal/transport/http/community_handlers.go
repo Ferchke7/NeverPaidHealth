@@ -2,6 +2,7 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -269,6 +270,10 @@ func (h *Handler) handleCreateProgramComment(w http.ResponseWriter, r *http.Requ
 		Content:    trimmedContent,
 	})
 	if err != nil {
+		if errors.Is(err, postgres.ErrInvalidParentComment) {
+			httpx.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), "ERR_INVALID_PARENT_COMMENT")
+			return
+		}
 		httpx.WriteProblem(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), "ERR_INTERNAL")
 		return
 	}

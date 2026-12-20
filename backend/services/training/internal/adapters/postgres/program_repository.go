@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/neverpaidhealth/backend/services/training/internal/domain/program"
+	"github.com/neverpaidhealth/backend/services/training/migrations"
 )
 
 type ProgramRepository struct {
@@ -30,6 +32,13 @@ func (r *ProgramRepository) InitSchema(ctx context.Context) {
 	if r.pool == nil {
 		return
 	}
+	if b3, err := fs.ReadFile(migrations.FS, "000003_create_programs_tables.up.sql"); err == nil {
+		_, _ = r.pool.Exec(ctx, string(b3))
+	}
+	if b8, err := fs.ReadFile(migrations.FS, "000008_seed_upper_hypertrophy_and_cardio_programs.up.sql"); err == nil {
+		_, _ = r.pool.Exec(ctx, string(b8))
+	}
+
 	schema := `
 		UPDATE programs SET likes_count = 0, installs_count = 0 WHERE user_id = '00000000-0000-0000-0000-000000000000';
 
@@ -98,6 +107,8 @@ func (r *ProgramRepository) InitSchema(ctx context.Context) {
 		CREATE INDEX IF NOT EXISTS idx_program_likes_user ON program_likes(user_id);
 
 		ALTER TABLE programs ADD COLUMN IF NOT EXISTS author_avatar_url TEXT DEFAULT '';
+		ALTER TABLE programs ADD COLUMN IF NOT EXISTS source_program_id UUID NULL REFERENCES programs(id) ON DELETE SET NULL;
+		CREATE INDEX IF NOT EXISTS idx_programs_source_id ON programs(source_program_id) WHERE source_program_id IS NOT NULL;
 		ALTER TABLE program_comments ADD COLUMN IF NOT EXISTS avatar_url TEXT DEFAULT '';
 	`
 	_, _ = r.pool.Exec(ctx, schema)
@@ -105,13 +116,14 @@ func (r *ProgramRepository) InitSchema(ctx context.Context) {
 
 const programSelectCols = `
 	p.id, p.user_id, p.name, p.description, p.split_type, p.days_per_week, p.level, p.is_public, p.author_name,
-	COALESCE((SELECT COUNT(*) FROM program_likes pl WHERE pl.program_id = p.id), 0) AS likes_count,
-	COALESCE((SELECT COUNT(DISTINCT up.user_id) FROM user_programs up WHERE up.program_id = p.id), 0) AS installs_count,
+	COALESCE((SELECT COUNT(*) FROM program_likes pl WHERE pl.program_id = COALESCE(p.source_program_id, p.id)), 0) AS likes_count,
+	COALESCE((SELECT COUNT(DISTINCT up.user_id) FROM user_programs up WHERE up.program_id = COALESCE(p.source_program_id, p.id) OR up.program_id = p.id), 0) AS installs_count,
 	p.days, p.created_at, p.updated_at,
-	COALESCE((SELECT ROUND(AVG(pr.rating)::numeric, 1) FROM program_reviews pr WHERE pr.program_id = p.id), 0.0) AS rating_avg,
-	COALESCE((SELECT COUNT(*) FROM program_reviews pr WHERE pr.program_id = p.id), 0) AS reviews_count,
-	COALESCE((SELECT COUNT(*) FROM program_comments pc WHERE pc.program_id = p.id AND pc.deleted_at IS NULL), 0) AS comments_count,
-	COALESCE(p.author_avatar_url, '') AS author_avatar_url
+	COALESCE((SELECT ROUND(AVG(pr.rating)::numeric, 1) FROM program_reviews pr WHERE pr.program_id = COALESCE(p.source_program_id, p.id)), 0.0) AS rating_avg,
+	COALESCE((SELECT COUNT(*) FROM program_reviews pr WHERE pr.program_id = COALESCE(p.source_program_id, p.id)), 0) AS reviews_count,
+	COALESCE((SELECT COUNT(*) FROM program_comments pc WHERE pc.program_id = COALESCE(p.source_program_id, p.id) AND pc.deleted_at IS NULL), 0) AS comments_count,
+	COALESCE(p.author_avatar_url, '') AS author_avatar_url,
+	p.source_program_id
 `
 
 type ExJSONItem struct {
@@ -176,7 +188,7 @@ func (r *ProgramRepository) ListCommunity(ctx context.Context, splitType string,
 	var args []any
 	argIdx := 1
 
-	conditions = append(conditions, "p.is_public = true")
+	conditions = append(conditions, "p.is_public = true", "p.source_program_id IS NULL")
 
 	if splitType != "" && splitType != "all" {
 		conditions = append(conditions, fmt.Sprintf("p.split_type = $%d", argIdx))
@@ -216,7 +228,7 @@ func (r *ProgramRepository) ListPublicByUserID(ctx context.Context, userID uuid.
 	query := fmt.Sprintf(`
 		SELECT %s
 		FROM programs p
-		WHERE p.user_id = $1 AND p.is_public = true
+		WHERE p.user_id = $1 AND p.is_public = true AND p.source_program_id IS NULL
 		ORDER BY p.created_at DESC
 	`, programSelectCols)
 	return r.queryPrograms(ctx, query, userID)
@@ -250,9 +262,10 @@ func (r *ProgramRepository) Save(ctx context.Context, p *program.Program) error 
 	}
 
 	query := `
-		INSERT INTO programs (id, user_id, name, description, split_type, days_per_week, level, is_public, author_name, author_avatar_url, likes_count, installs_count, days, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+		INSERT INTO programs (id, user_id, source_program_id, name, description, split_type, days_per_week, level, is_public, author_name, author_avatar_url, likes_count, installs_count, days, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 		ON CONFLICT (id) DO UPDATE SET
+			source_program_id = COALESCE(EXCLUDED.source_program_id, programs.source_program_id),
 			name = EXCLUDED.name,
 			description = EXCLUDED.description,
 			split_type = EXCLUDED.split_type,
@@ -271,6 +284,7 @@ func (r *ProgramRepository) Save(ctx context.Context, p *program.Program) error 
 	_, err = r.pool.Exec(ctx, query,
 		p.ID(),
 		p.UserID(),
+		p.SourceProgramID(),
 		p.Name(),
 		p.Description(),
 		string(p.SplitType()),
@@ -404,7 +418,7 @@ func (r *UserProgramRepository) SetActive(ctx context.Context, userID uuid.UUID,
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	// Set all user programs to false
 	_, err = tx.Exec(ctx, `UPDATE user_programs SET is_active = false WHERE user_id = $1`, userID)
@@ -412,10 +426,12 @@ func (r *UserProgramRepository) SetActive(ctx context.Context, userID uuid.UUID,
 		return err
 	}
 
-	// Set selected to true
-	_, err = tx.Exec(ctx, `UPDATE user_programs SET is_active = true WHERE id = $1 AND user_id = $2`, userProgramID, userID)
-	if err != nil {
-		return err
+	// Set selected to true when non-nil
+	if userProgramID != uuid.Nil {
+		_, err = tx.Exec(ctx, `UPDATE user_programs SET is_active = true WHERE id = $1 AND user_id = $2`, userProgramID, userID)
+		if err != nil {
+			return err
+		}
 	}
 
 	return tx.Commit(ctx)
@@ -429,24 +445,25 @@ func (r *UserProgramRepository) Delete(ctx context.Context, id uuid.UUID) error 
 
 func scanProgram(row pgx.Row) (*program.Program, error) {
 	var (
-		id            uuid.UUID
-		userID        uuid.UUID
-		name          string
-		description   *string
-		splitTypeStr  string
-		daysPerWeek   int
-		levelStr      string
-		isPublic      bool
-		authorName    *string
-		likesCount    int
-		installsCount int
-		daysJSON      []byte
-		createdAt     time.Time
-		updatedAt     time.Time
+		id              uuid.UUID
+		userID          uuid.UUID
+		name            string
+		description     *string
+		splitTypeStr    string
+		daysPerWeek     int
+		levelStr        string
+		isPublic        bool
+		authorName      *string
+		likesCount      int
+		installsCount   int
+		daysJSON        []byte
+		createdAt       time.Time
+		updatedAt       time.Time
 		ratingAvg       float64
 		reviewsCount    int
 		commentsCount   int
 		authorAvatarURL string
+		sourceProgramID *uuid.UUID
 	)
 
 	err := row.Scan(
@@ -468,6 +485,7 @@ func scanProgram(row pgx.Row) (*program.Program, error) {
 		&reviewsCount,
 		&commentsCount,
 		&authorAvatarURL,
+		&sourceProgramID,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -533,6 +551,7 @@ func scanProgram(row pgx.Row) (*program.Program, error) {
 	prog.SetReviewsStats(ratingAvg, reviewsCount)
 	prog.SetCommentsCount(commentsCount)
 	prog.SetAuthorAvatarURL(authorAvatarURL)
+	prog.SetSourceProgramID(sourceProgramID)
 	return prog, nil
 }
 

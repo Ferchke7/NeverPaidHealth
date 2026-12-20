@@ -80,3 +80,47 @@ func TestNewPRType_Validation(t *testing.T) {
 		t.Fatalf("expected ErrInvalidPRType, got %v", err)
 	}
 }
+
+func TestRecordBook_MaxRepsRequiresEqualOrHeavierWeight_AndZeroWeightSkipsE1RM(t *testing.T) {
+	now := time.Now().UTC()
+	rb := record.NewExerciseRecordBook(uuid.New(), uuid.New(), "Bench Press")
+
+	// 100kg x 5 establishes baseline (max_reps = 5 at 100kg)
+	e1rm100 := 116.7
+	rb.ApplySet(record.PerformanceSet{WeightKg: 100.0, Reps: 5, E1RMKg: &e1rm100}, uuid.New(), now)
+
+	// Lighter 60kg x 12 must NOT steal max_reps from 100kg x 5
+	e1rm60 := 84.0
+	prsLight := rb.ApplySet(record.PerformanceSet{WeightKg: 60.0, Reps: 12, E1RMKg: &e1rm60}, uuid.New(), now.Add(time.Minute))
+	for _, pr := range prsLight {
+		if pr.Type == record.PRMaxReps {
+			t.Fatalf("lighter weight 60kg x 12 must not overwrite max_reps set at 100kg")
+		}
+	}
+	if rb.MaxReps() != 5 {
+		t.Errorf("expected max_reps to remain 5, got %d", rb.MaxReps())
+	}
+
+	// Same weight 100kg x 7 SHOULD update max_reps
+	e1rm100x7 := 123.3
+	prsSameWeight := rb.ApplySet(record.PerformanceSet{WeightKg: 100.0, Reps: 7, E1RMKg: &e1rm100x7}, uuid.New(), now.Add(2*time.Minute))
+	foundMaxReps := false
+	for _, pr := range prsSameWeight {
+		if pr.Type == record.PRMaxReps {
+			foundMaxReps = true
+		}
+	}
+	if !foundMaxReps || rb.MaxReps() != 7 {
+		t.Errorf("expected 100kg x 7 to record PRMaxReps=7, got %d", rb.MaxReps())
+	}
+
+	// Unweighted 0kg pullup records max_reps only, never a 0kg best_e1rm
+	zeroE1RM := 0.0
+	pullRB := record.NewExerciseRecordBook(uuid.New(), uuid.New(), "Pull-Up")
+	pullPRs := pullRB.ApplySet(record.PerformanceSet{WeightKg: 0.0, Reps: 15, E1RMKg: &zeroE1RM}, uuid.New(), now)
+	for _, pr := range pullPRs {
+		if pr.Type == record.PRBestE1RM {
+			t.Errorf("expected 0kg pullup not to record PRBestE1RM")
+		}
+	}
+}

@@ -548,15 +548,20 @@ components:
           minimum: 0
         reps:
           type: integer
-          minimum: 1
+          minimum: 0
+          maximum: 10000
         rpe:
-          type: number
+          type:
+            - number
+            - "null"
           minimum: 6
           maximum: 10
-          nullable: true
         duration_seconds:
-          type: integer
-          nullable: true
+          type:
+            - integer
+            - "null"
+        completed:
+          type: boolean
 
     UpdateSetRequest:
       type: object
@@ -569,15 +574,18 @@ components:
           minimum: 0
         reps:
           type: integer
-          minimum: 1
+          minimum: 0
+          maximum: 10000
         rpe:
-          type: number
+          type:
+            - number
+            - "null"
           minimum: 6
           maximum: 10
-          nullable: true
         duration_seconds:
-          type: integer
-          nullable: true
+          type:
+            - integer
+            - "null"
         completed:
           type: boolean
 

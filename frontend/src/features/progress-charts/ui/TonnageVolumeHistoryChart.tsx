@@ -1,9 +1,13 @@
 import React, { useState, useMemo } from 'react';
 import * as echarts from 'echarts';
 import { EChartsReact } from '../../../shared/ui/EChartsReact.tsx';
+import { Card } from '../../../shared/ui/card.tsx';
+import { Tabs } from '../../../shared/ui/tabs.tsx';
 import { WorkoutHistoryItem } from '../../../entities/workout/model/types.ts';
+import { calculateWorkoutVolumeKg } from '../../../entities/workout/model/activeWorkoutStore.ts';
 import { kgToLb } from '../../../shared/lib/units.ts';
 import { useTranslation } from '../../../shared/lib/i18n/i18n.ts';
+import { useThemeStore } from '../../../shared/lib/theme/themeStore.ts';
 
 interface TonnageVolumeHistoryChartProps {
   workouts: WorkoutHistoryItem[];
@@ -16,61 +20,49 @@ export const TonnageVolumeHistoryChart: React.FC<TonnageVolumeHistoryChartProps>
   unitPref,
   className = '',
 }) => {
-  const { language } = useTranslation();
-  const [viewMode, setViewMode] = useState<'sessions' | 'weekly'>('sessions');
+  const { language, t } = useTranslation();
+  const theme = useThemeStore((s) => s.theme);
+  const isDark = theme === 'dark';
+  const [viewMode, setViewMode] = useState<'sessions' | 'weekly'>('weekly');
 
-  const lbl = useMemo(() => {
-    if (language === 'uz') {
-      return {
-        title: 'Tonnaj',
-        byWeeks: 'Haftalar bo‘yicha',
-        bySessions: 'Mashg‘ulotlar bo‘yicha',
-        total: 'Jami',
-        avg: 'O‘rtacha',
-        peak: 'Eng yuqori',
-        noData: 'Hajm qayd etilgan mashg‘ulotlar yo‘q',
-        caption: 'Ustunlar — tonnaj · yozuvlar: t · «s.» — setlar',
-        tonsUnit: 't',
-      };
+  const lbl = useMemo(
+    () => ({
+      title: t('charts.tonnageTitle'),
+      byWeeks: t('charts.byWeeks'),
+      bySessions: t('charts.bySessions'),
+      total: t('charts.total'),
+      avg: t('charts.avg'),
+      peak: t('charts.peak'),
+      noData: t('charts.noVolumeData'),
+      tonsUnit: t('charts.tonsUnit'),
+      setsShort: t('charts.setsShort'),
+    }),
+    [t]
+  );
+
+  const getSafeVolumeKg = (w: WorkoutHistoryItem): number => {
+    if (Array.isArray(w.exercises) && w.exercises.length > 0) {
+      const hasSets = w.exercises.some((ex) => Array.isArray(ex.sets) && ex.sets.length > 0);
+      if (hasSets) {
+        return calculateWorkoutVolumeKg(w.exercises);
+      }
     }
-    if (language === 'en') {
-      return {
-        title: 'Tonnage',
-        byWeeks: 'Weekly',
-        bySessions: 'By session',
-        total: 'Total',
-        avg: 'Average',
-        peak: 'Peak session',
-        noData: 'No workouts with logged volume',
-        caption: 'Bars — tonnage · labels: t · «s.» — sets',
-        tonsUnit: 't',
-      };
-    }
-    return {
-      title: 'Тоннаж',
-      byWeeks: 'По неделям',
-      bySessions: 'По тренировкам',
-      total: 'Всего',
-      avg: 'В среднем',
-      peak: 'Пиковая тренировка',
-      noData: 'Нет завершенных тренировок с объёмом',
-      caption: 'Столбцы — тоннаж · подписи: т · «с.» — сеты',
-      tonsUnit: 'т',
-    };
-  }, [language]);
+    return Math.max(0, Number(w.total_volume_kg) || 0);
+  };
 
   const processedData = useMemo(() => {
     if (!workouts || workouts.length === 0) return [];
 
     const valid = workouts
-      .filter((w) => w.started_at && (w.total_volume_kg || 0) > 0)
-      .sort((a, b) => new Date(a.started_at).getTime() - new Date(b.started_at).getTime());
+      .map((w) => ({ w, volKg: getSafeVolumeKg(w) }))
+      .filter((item) => item.w.started_at && item.volKg > 0)
+      .sort((a, b) => new Date(a.w.started_at).getTime() - new Date(b.w.started_at).getTime());
 
     if (viewMode === 'sessions') {
-      return valid.map((w) => {
+      return valid.map(({ w, volKg }) => {
         const d = new Date(w.started_at);
         const label = `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
-        const volume = unitPref === 'lb' ? kgToLb(w.total_volume_kg || 0) : (w.total_volume_kg || 0);
+        const volume = unitPref === 'lb' ? kgToLb(volKg) : volKg;
         return {
           label,
           fullDate: w.started_at,
@@ -82,15 +74,15 @@ export const TonnageVolumeHistoryChart: React.FC<TonnageVolumeHistoryChartProps>
     }
 
     const weekMap = new Map<string, { volume: number; sets: number; count: number }>();
-    for (const w of valid) {
+    for (const { w, volKg } of valid) {
       const d = new Date(w.started_at);
       const day = d.getDay();
       const diff = d.getDate() - day + (day === 0 ? -6 : 1);
-      const monday = new Date(d.setDate(diff));
+      const monday = new Date(d.getFullYear(), d.getMonth(), diff);
       const key = `${String(monday.getDate()).padStart(2, '0')}.${String(monday.getMonth() + 1).padStart(2, '0')}`;
 
       const prev = weekMap.get(key) || { volume: 0, sets: 0, count: 0 };
-      const v = unitPref === 'lb' ? kgToLb(w.total_volume_kg || 0) : (w.total_volume_kg || 0);
+      const v = unitPref === 'lb' ? kgToLb(volKg) : volKg;
       weekMap.set(key, {
         volume: prev.volume + v,
         sets: prev.sets + (w.completed_sets_count || 0),
@@ -118,12 +110,21 @@ export const TonnageVolumeHistoryChart: React.FC<TonnageVolumeHistoryChartProps>
     };
   }, [processedData]);
 
+  const unitLabel = unitPref === 'lb' ? 'lb' : t('common.kg');
+
   const formatCompact = (val: number) =>
     val >= 1000
       ? `${(val / 1000).toFixed(1)} ${lbl.tonsUnit}`
-      : `${val} ${unitPref === 'lb' ? 'lb' : 'кг'}`;
+      : `${val} ${unitLabel}`;
 
   const option = useMemo<echarts.EChartsOption>(() => {
+    const surface = isDark ? '#181A20' : '#FFFFFF';
+    const border = isDark ? '#2C2F38' : '#E2E4EC';
+    const ink = isDark ? '#F5F6FA' : '#15161B';
+    const sec = isDark ? '#9CA0AE' : '#5B6072';
+    const accent = isDark ? '#B59AFF' : '#6D39CD';
+    const accentSoft = isDark ? 'rgba(181,154,255,0.38)' : 'rgba(109,57,205,0.32)';
+
     if (processedData.length === 0) {
       return {
         backgroundColor: 'transparent',
@@ -131,44 +132,48 @@ export const TonnageVolumeHistoryChart: React.FC<TonnageVolumeHistoryChartProps>
           text: lbl.noData,
           left: 'center',
           top: 'center',
-          textStyle: { color: '#6B7280', fontSize: 12 },
+          textStyle: { color: sec, fontSize: 13, fontWeight: 'normal' },
         },
       };
     }
 
-    const categories = processedData.map((d) => `${d.label}\n${d.sets} с.`);
-    const volumes = processedData.map((d, idx) => ({
+    const maxVal = Math.max(...processedData.map((d) => d.volumeKg));
+    const categories = processedData.map((d) => `${d.label}\n${d.sets} ${lbl.setsShort}`);
+    const volumes = processedData.map((d) => ({
       value: d.volumeKg,
       itemStyle: {
-        color: idx % 2 === 0 ? '#1B1145' : '#7C3AED',
-        borderRadius: [6, 6, 0, 0],
+        color: d.volumeKg === maxVal ? accent : accentSoft,
+        borderColor: accent,
+        borderWidth: d.volumeKg === maxVal ? 0 : 1,
+        borderRadius: [7, 7, 0, 0],
       },
     }));
-    const unitLabel = unitPref === 'lb' ? 'lb' : 'кг';
 
     return {
       backgroundColor: 'transparent',
-      animationDuration: 500,
+      animationDuration: 400,
       tooltip: {
         trigger: 'axis',
-        backgroundColor: '#FFFFFF',
-        borderColor: '#ECEAF6',
+        backgroundColor: surface,
+        borderColor: border,
         borderWidth: 1,
         borderRadius: 12,
         padding: [10, 12],
+        textStyle: { color: ink, fontSize: 12 },
         axisPointer: {
           type: 'shadow',
-          shadowStyle: { color: 'rgba(109, 40, 217, 0.05)' },
+          shadowStyle: { color: isDark ? 'rgba(181,154,255,0.08)' : 'rgba(109,57,205,0.05)' },
         },
         formatter: (params: any) => {
           if (!Array.isArray(params) || params.length === 0) return '';
           const idx = params[0].dataIndex;
           const item = processedData[idx];
+          const locale = language === 'uz' ? 'uz-UZ' : language === 'en' ? 'en-US' : 'ru-RU';
           return `
             <div style="min-width:140px;">
-              <div style="font-size:11px;color:#6B7280;">${item.label}</div>
-              <div style="font-size:12px;color:#1E1B4B;font-weight:600;margin-bottom:4px;">${item.name}</div>
-              <div style="font-size:13px;font-weight:700;color:#6D28D9;">${item.volumeKg.toLocaleString('ru-RU')} ${unitLabel}</div>
+              <div style="font-size:11px;color:${sec};">${item.label}</div>
+              <div style="font-size:12px;color:${ink};font-weight:600;margin-bottom:4px;">${item.name}</div>
+              <div style="font-size:13px;font-weight:700;color:${accent};">${item.volumeKg.toLocaleString(locale)} ${unitLabel}</div>
             </div>
           `;
         },
@@ -183,10 +188,10 @@ export const TonnageVolumeHistoryChart: React.FC<TonnageVolumeHistoryChartProps>
       xAxis: {
         type: 'category',
         data: categories,
-        axisLine: { lineStyle: { color: '#ECEAF6' } },
+        axisLine: { lineStyle: { color: border } },
         axisTick: { show: false },
         axisLabel: {
-          color: '#6B7280',
+          color: sec,
           fontSize: 11,
           lineHeight: 16,
         },
@@ -196,12 +201,12 @@ export const TonnageVolumeHistoryChart: React.FC<TonnageVolumeHistoryChartProps>
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: {
-          color: '#6B7280',
+          color: sec,
           fontSize: 11,
         },
         splitLine: {
           lineStyle: {
-            color: '#ECEAF6',
+            color: border,
             type: 'solid',
           },
         },
@@ -211,11 +216,11 @@ export const TonnageVolumeHistoryChart: React.FC<TonnageVolumeHistoryChartProps>
           name: lbl.title,
           type: 'bar',
           data: volumes,
-          barMaxWidth: 44,
+          barMaxWidth: 40,
           label: {
             show: true,
             position: 'top',
-            color: '#1E1B4B',
+            color: ink,
             fontSize: 11,
             fontWeight: 600,
             formatter: (p: any) =>
@@ -226,67 +231,53 @@ export const TonnageVolumeHistoryChart: React.FC<TonnageVolumeHistoryChartProps>
         },
       ],
     };
-  }, [processedData, unitPref, lbl]);
+  }, [processedData, unitLabel, lbl, isDark, language]);
 
   return (
-    <section className={`bg-white border border-[#ECEAF6] rounded-[22px] p-5 space-y-4 royal-card-shadow ${className}`}>
-      <div className="space-y-3">
-        <h3 className="text-lg font-bold text-[#1E1B4B]">{lbl.title}</h3>
+    <Card className={`p-5 space-y-4 ${className}`}>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <h3 className="text-[17px] font-bold text-[var(--text-primary)] tracking-[-0.02em]">
+          {lbl.title}
+        </h3>
 
-        <div className="inline-flex items-center gap-1 bg-[#F4F3FA] p-1 rounded-[12px] border border-[#ECEAF6]">
-          <button
-            type="button"
-            onClick={() => setViewMode('weekly')}
-            className={`min-h-[38px] px-3.5 rounded-[9px] text-xs font-semibold transition-colors cursor-pointer ${
-              viewMode === 'weekly'
-                ? 'bg-white text-[#6D28D9] shadow-xs'
-                : 'text-[#6B7280] hover:text-[#1E1B4B]'
-            }`}
-          >
-            {lbl.byWeeks}
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('sessions')}
-            className={`min-h-[38px] px-3.5 rounded-[9px] text-xs font-semibold transition-colors cursor-pointer ${
-              viewMode === 'sessions'
-                ? 'bg-white text-[#6D28D9] shadow-xs'
-                : 'text-[#6B7280] hover:text-[#1E1B4B]'
-            }`}
-          >
-            {lbl.bySessions}
-          </button>
+        <div className="w-full sm:w-auto sm:min-w-[240px]">
+          <Tabs
+            size="sm"
+            selectedKey={viewMode}
+            onSelectionChange={(k) => setViewMode(k as 'sessions' | 'weekly')}
+            tabs={[
+              { id: 'weekly', label: lbl.byWeeks },
+              { id: 'sessions', label: lbl.bySessions },
+            ]}
+          />
         </div>
       </div>
 
-      {/* Top 3 Metrics */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
-        <div>
-          <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#1E1B4B]">
+      <div className="grid grid-cols-3 gap-3 pt-1">
+        <div className="p-3 rounded-[13px] bg-[var(--bg-well)]">
+          <div className="text-[18px] font-bold tabular-nums text-[var(--text-primary)]">
             {formatCompact(summary.totalVol)}
           </div>
-          <div className="text-xs text-[#6B7280] mt-0.5">{lbl.total}</div>
+          <div className="text-xs text-[var(--text-secondary)] mt-0.5">{lbl.total}</div>
         </div>
-        <div>
-          <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#6D28D9]">
+        <div className="p-3 rounded-[13px] bg-[var(--bg-well)]">
+          <div className="text-[18px] font-bold tabular-nums text-[var(--accent-primary)]">
             {formatCompact(summary.avgVol)}
           </div>
-          <div className="text-xs text-[#6B7280] mt-0.5">{lbl.avg}</div>
+          <div className="text-xs text-[var(--text-secondary)] mt-0.5">{lbl.avg}</div>
         </div>
-        <div>
-          <div className="text-xl sm:text-2xl font-bold tabular-nums text-[#0891B2]">
+        <div className="p-3 rounded-[13px] bg-[var(--bg-well)]">
+          <div className="text-[18px] font-bold tabular-nums text-[var(--status-ok)]">
             {formatCompact(summary.maxVol)}
           </div>
-          <div className="text-xs text-[#6B7280] mt-0.5">{lbl.peak}</div>
+          <div className="text-xs text-[var(--text-secondary)] mt-0.5">{lbl.peak}</div>
         </div>
       </div>
 
       <EChartsReact
         option={option}
-        style={{ height: '260px', width: '100%' }}
+        style={{ height: '240px', width: '100%' }}
       />
-
-      <p className="text-xs text-[#94A3B8]">{lbl.caption}</p>
-    </section>
+    </Card>
   );
 };

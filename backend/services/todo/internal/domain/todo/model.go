@@ -1,10 +1,27 @@
 package todo
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+// MonthDateBounds computes exact calendar first and last day ("YYYY-MM-DD") for a "YYYY-MM" month query,
+// handling 28/29-day Februaries and 30-day months without invalid "-31" dates.
+func MonthDateBounds(dateStr string) (firstDay string, lastDay string, ok bool) {
+	if len(dateStr) != 7 || dateStr[4] != '-' {
+		return "", "", false
+	}
+	year, err1 := strconv.Atoi(dateStr[:4])
+	month, err2 := strconv.Atoi(dateStr[5:7])
+	if err1 != nil || err2 != nil || year < 1970 || year > 2100 || month < 1 || month > 12 {
+		return "", "", false
+	}
+	first := time.Date(year, time.Month(month), 1, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
+	last := time.Date(year, time.Month(month)+1, 0, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
+	return first, last, true
+}
 
 type Priority string
 
@@ -37,11 +54,11 @@ type Todo struct {
 	StartTime             *string    `json:"start_time,omitempty"`    // "09:00"
 	EndTime               *string    `json:"end_time,omitempty"`      // "10:30"
 	TargetDurationMinutes int        `json:"target_duration_minutes"` // Planned daily minutes
-	TotalSpentMinutes     int        `json:"total_spent_minutes"`      // Minutes spent on the queried date
-	LifetimeSpentMinutes  int        `json:"lifetime_spent_minutes"`   // Total accumulated minutes across all days
+	TotalSpentMinutes     int        `json:"total_spent_minutes"`     // Minutes spent on the queried date
+	LifetimeSpentMinutes  int        `json:"lifetime_spent_minutes"`  // Total accumulated minutes across all days
 	Status                Status     `json:"status"`                  // Status on the queried date: "pending", "in_progress", "completed"
 	CompletedAt           *time.Time `json:"completed_at,omitempty"`
-	MeetingURL            *string    `json:"meeting_url,omitempty"`    // Google Meet / Zoom link
+	MeetingURL            *string    `json:"meeting_url,omitempty"` // Google Meet / Zoom link
 	ExternalCalendarID    *string    `json:"external_calendar_id,omitempty"`
 	HasConflict           bool       `json:"has_conflict,omitempty"`
 	ConflictingWith       *string    `json:"conflicting_with,omitempty"`

@@ -419,3 +419,91 @@ func TestLogFocusSession_MissingOrNilTodoIDFallsBackToStandaloneLog(t *testing.T
 		t.Fatalf("expected resolved TodoID to be nil for uuid.Nil, got %v", *log2.TodoID)
 	}
 }
+
+func TestMonthDateBounds_FebruaryAndThirtyDayMonths(t *testing.T) {
+	tests := []struct {
+		input     string
+		wantStart string
+		wantEnd   string
+	}{
+		{input: "2026-02", wantStart: "2026-02-01", wantEnd: "2026-02-28"},
+		{input: "2028-02", wantStart: "2028-02-01", wantEnd: "2028-02-29"},
+		{input: "2026-04", wantStart: "2026-04-01", wantEnd: "2026-04-30"},
+		{input: "2026-11", wantStart: "2026-11-01", wantEnd: "2026-11-30"},
+		{input: "2026-12", wantStart: "2026-12-01", wantEnd: "2026-12-31"},
+	}
+
+	for _, tc := range tests {
+		start, end, ok := todo.MonthDateBounds(tc.input)
+		if !ok {
+			t.Fatalf("MonthDateBounds(%q) returned ok=false", tc.input)
+		}
+		if start != tc.wantStart || end != tc.wantEnd {
+			t.Errorf("MonthDateBounds(%q) = (%q, %q), want (%q, %q)", tc.input, start, end, tc.wantStart, tc.wantEnd)
+		}
+	}
+}
+
+func TestFocusMinutes_CheckboxCompletionDoesNotDoubleCountAndPartialUpdatePreservesFields(t *testing.T) {
+	repo := newMockTodoRepo()
+	svc := application.NewTodoService(repo)
+	ctx := context.Background()
+	userID := uuid.New()
+
+	startTime := "09:00"
+	endTime := "10:00"
+	item, err := svc.CreateTodo(ctx, userID, application.CreateTodoInput{
+		Title:                 "Deep Work Architecture",
+		Description:           "Design clean boundaries",
+		Category:              "work",
+		Priority:              todo.PriorityHigh,
+		StartDate:             "2026-02-28",
+		EndDate:               "2026-02-28",
+		StartTime:             &startTime,
+		EndTime:               &endTime,
+		TargetDurationMinutes: 50,
+	})
+	if err != nil {
+		t.Fatalf("CreateTodo failed: %v", err)
+	}
+
+	// Log 25-minute Pomodoro session
+	_, err = svc.LogFocusSession(ctx, userID, application.LogFocusSessionInput{
+		TodoID:          &item.ID,
+		DurationMinutes: 25,
+		SessionType:     "pomodoro",
+		Date:            "2026-02-28",
+	})
+	if err != nil {
+		t.Fatalf("LogFocusSession failed: %v", err)
+	}
+
+	// Completing task checkbox must record 0 focus minutes (no double-counting!)
+	_, err = svc.ToggleTodo(ctx, userID, item.ID, "2026-02-28")
+	if err != nil {
+		t.Fatalf("ToggleTodo failed: %v", err)
+	}
+
+	sched, err := svc.GetDailySchedule(ctx, userID, "2026-02-28")
+	if err != nil {
+		t.Fatalf("GetDailySchedule(2026-02-28) failed: %v", err)
+	}
+	if sched.TotalSpentMinutes != 25 {
+		t.Errorf("expected exactly 25 focus minutes (checkbox excluded), got %d", sched.TotalSpentMinutes)
+	}
+
+	// Partial UpdateTodo: updating only Title must preserve Description, StartTime, TargetDurationMinutes
+	newTitle := "Refined Architecture"
+	updated, err := svc.UpdateTodo(ctx, userID, item.ID, application.UpdateTodoInput{
+		Title: &newTitle,
+	})
+	if err != nil {
+		t.Fatalf("UpdateTodo failed: %v", err)
+	}
+	if updated.Title != newTitle {
+		t.Errorf("expected updated title %q, got %q", newTitle, updated.Title)
+	}
+	if updated.Description != "Design clean boundaries" || updated.StartTime == nil || *updated.StartTime != "09:00" || updated.TargetDurationMinutes != 50 {
+		t.Errorf("expected omitted fields preserved, got %+v", updated)
+	}
+}

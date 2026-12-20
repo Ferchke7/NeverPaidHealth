@@ -8,6 +8,7 @@ import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../entities/user/model/authStore.ts';
 import { DashboardLayout } from '../pages/dashboard/ui/DashboardLayout.tsx';
+import { MorePage } from '../pages/dashboard/ui/MorePage.tsx';
 import { ActiveWorkoutSheet } from '../widgets/active-workout-panel/ui/ActiveWorkoutSheet.tsx';
 import { FloatingFocusTimer } from '../features/focus-timer/ui/FloatingFocusTimer.tsx';
 import { ErrorBoundary } from '../shared/ui/ErrorBoundary.tsx';
@@ -25,15 +26,58 @@ const NutritionPage = lazy(() => import('../pages/nutrition/ui/NutritionPage.tsx
 const TodoCalendarPage = lazy(() => import('../pages/todo/ui/TodoCalendarPage.tsx').then((m) => ({ default: m.TodoCalendarPage })));
 const ProfilePage = lazy(() => import('../pages/profile/ui/ProfilePage.tsx'));
 
+const USER_SCOPED_STORAGE_KEYS = [
+  'neverpaid_finished_workouts_v4',
+  'neverpaid_finished_workouts_v3',
+  'neverpaid_workout_sync_queue_v1',
+  'neverpaid_todos_v2',
+  'neverpaid_todos_seeded_v2',
+  'neverpaid_activity_logs_v2',
+  'neverpaid_todo_progress_v2',
+  'np_user_program_overrides_v1',
+  'np_exercise_notes_v1',
+  'neverpaid_auth_v1',
+  'neverpaid_active_workout_v2',
+  'neverpaid_active_workout_v1',
+  'np_focus_timer_state_v4',
+];
+
+const USER_SCOPED_STORAGE_PREFIXES = [
+  'np_nutrition_target_',
+  'np_user_',
+  'np_water_',
+  'np_athlete_',
+];
+
+export function clearUserScopedStorage() {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    for (const key of USER_SCOPED_STORAGE_KEYS) {
+      localStorage.removeItem(key);
+    }
+    const allKeys: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k) allKeys.push(k);
+    }
+    for (const key of allKeys) {
+      if (USER_SCOPED_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 const PageFallback: React.FC = () => (
   <div className="flex items-center justify-center min-h-[50vh]">
-    <div className="w-8 h-8 rounded-full border-2 border-[#7C3AED] border-t-transparent animate-spin" />
+    <div className="w-7 h-7 rounded-full border-2 border-[var(--accent-primary)] border-t-transparent animate-spin" />
   </div>
 );
 
 const ProtectedLayout: React.FC = () => {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
-  const isWorkoutOpen = useActiveWorkoutStore((s) => Boolean(s.workout && s.isOpen));
   const navigate = useNavigate();
 
   React.useEffect(() => {
@@ -47,17 +91,22 @@ const ProtectedLayout: React.FC = () => {
         const local = useActiveWorkoutStore.getState().workout;
         if (remote && remote.id) {
           if (!local || (local.id !== remote.id && !hasProgress(local))) {
+            const sameLocal = local && local.id === remote.id ? local : undefined;
             useActiveWorkoutStore.getState().hydrateRemoteWorkout({
               id: remote.id,
-              name: remote.name || 'Workout',
-              routineId: remote.routine_id || undefined,
-              startedAt: remote.started_at || new Date().toISOString(),
+              name: remote.name || sameLocal?.name || 'Workout',
+              routineId: remote.routine_id || sameLocal?.routineId || undefined,
+              programId: remote.program_id || sameLocal?.programId || undefined,
+              programDayNumber:
+                remote.program_day_number ?? sameLocal?.programDayNumber ?? undefined,
+              startedAt: remote.started_at || sameLocal?.startedAt || new Date().toISOString(),
               exercises: Array.isArray(remote.exercises)
                 ? remote.exercises.map((ex: any) => ({
                     instanceId: generateUUID(),
                     exerciseId: ex.exercise_id || ex.exerciseId || generateUUID(),
                     exerciseName: ex.exercise_name || ex.exerciseName || 'Exercise',
-                    measurementType: ex.measurement_type || 'weight_reps',
+                    measurementType: ex.measurement_type || ex.measurementType || 'weight_reps',
+                    equipment: ex.equipment || undefined,
                     notes: ex.notes || '',
                     sets: Array.isArray(ex.sets)
                       ? ex.sets.map((s: any, sIdx: number) => ({
@@ -68,6 +117,9 @@ const ProtectedLayout: React.FC = () => {
                           reps: Number(s.reps) || 0,
                           rpe: s.rpe,
                           durationSeconds: s.duration_seconds,
+                          distanceKm: s.distance_km,
+                          weightTouched: Boolean(s.completed) || Number(s.weight_kg) > 0,
+                          repsTouched: Boolean(s.completed),
                           completed: Boolean(s.completed),
                         }))
                       : [],
@@ -81,7 +133,9 @@ const ProtectedLayout: React.FC = () => {
           );
           if (cancelled) return;
           const finishedRemotely = Array.isArray(historyResp?.items)
-            ? historyResp.items.some((w) => w.id === local.id && w.status === 'finished')
+            ? historyResp.items.some(
+                (w) => w.id === local.id && (w.status === 'finished' || w.status === 'completed')
+              )
             : false;
           if (finishedRemotely) {
             useActiveWorkoutStore.getState().discardWorkout();
@@ -108,33 +162,32 @@ const ProtectedLayout: React.FC = () => {
   return (
     <ErrorBoundary>
       <DashboardLayout>
-        <div className={isWorkoutOpen ? 'hidden' : ''}>
-          <ErrorBoundary>
-            <Suspense fallback={<PageFallback />}>
-              <Routes>
-                <Route path="/" element={<Navigate to="/workouts" replace />} />
-                <Route path="/workouts" element={<WorkoutsPage onNavigateToPrograms={() => navigate('/programs')} />} />
-                <Route path="/todo" element={<TodoCalendarPage />} />
-                <Route path="/programs" element={<ProgramsPage onNavigateToWorkouts={() => navigate('/workouts')} />} />
-                <Route path="/nutrition" element={<NutritionPage />} />
-                <Route path="/coach" element={<AICoachPage />} />
-                <Route path="/history" element={<HistoryPage />} />
-                <Route path="/progress" element={<ProgressPage />} />
-                <Route path="/exercises" element={<ExercisesPage />} />
-                <Route path="/body" element={<BodyPage />} />
-                <Route path="/profile" element={<ProfilePage onNavigateToBody={() => navigate('/body')} />} />
-                <Route path="*" element={<Navigate to="/workouts" replace />} />
-              </Routes>
-            </Suspense>
-          </ErrorBoundary>
-        </div>
-
-        {/* Global active workout workspace / floating pill */}
-        <ActiveWorkoutSheet />
-
-        {/* Global floating / fullscreen Pomodoro & Focus Timer */}
-        <FloatingFocusTimer />
+        <ErrorBoundary>
+          <Suspense fallback={<PageFallback />}>
+            <Routes>
+              <Route path="/" element={<Navigate to="/workouts" replace />} />
+              <Route path="/workouts" element={<WorkoutsPage onNavigateToPrograms={() => navigate('/programs')} />} />
+              <Route path="/todo" element={<TodoCalendarPage />} />
+              <Route path="/programs" element={<ProgramsPage onNavigateToWorkouts={() => navigate('/workouts')} />} />
+              <Route path="/nutrition" element={<NutritionPage />} />
+              <Route path="/coach" element={<AICoachPage />} />
+              <Route path="/history" element={<HistoryPage />} />
+              <Route path="/progress" element={<ProgressPage />} />
+              <Route path="/exercises" element={<ExercisesPage />} />
+              <Route path="/body" element={<BodyPage />} />
+              <Route path="/profile" element={<ProfilePage onNavigateToBody={() => navigate('/body')} />} />
+              <Route path="/more" element={<MorePage />} />
+              <Route path="*" element={<Navigate to="/workouts" replace />} />
+            </Routes>
+          </Suspense>
+        </ErrorBoundary>
       </DashboardLayout>
+
+      {/* Independent full-screen active workout workspace */}
+      <ActiveWorkoutSheet />
+
+      {/* Global Pomodoro & Focus sheet */}
+      <FloatingFocusTimer />
     </ErrorBoundary>
   );
 };
@@ -155,12 +208,7 @@ export const App: React.FC = () => {
       useRestTimerStore.getState().stopTimer();
       useFocusTimerStore.getState().discard();
       useExerciseNotesStore.setState({ savedNotes: {}, readSignatures: {} });
-      try {
-        localStorage.removeItem('np_exercise_notes_v1');
-        localStorage.removeItem('neverpaid_auth_v1');
-      } catch {
-        // In-memory sign-out also works when browser storage is unavailable.
-      }
+      clearUserScopedStorage();
     }
     wasAuthenticated.current = isAuthenticated;
   }, [isAuthenticated, isInitializing]);
@@ -168,7 +216,7 @@ export const App: React.FC = () => {
   if (isInitializing) {
     return (
       <div className="min-h-screen bg-[var(--bg-canvas)] flex items-center justify-center">
-        <div className="w-8 h-8 rounded-full border-2 border-[#7C3AED] border-t-transparent animate-spin" />
+        <div className="w-7 h-7 rounded-full border-2 border-[var(--accent-primary)] border-t-transparent animate-spin" />
       </div>
     );
   }

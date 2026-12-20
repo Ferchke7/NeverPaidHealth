@@ -65,6 +65,7 @@ type BodyLogResponse struct {
 	UserID            string   `json:"user_id"`
 	LogDate           string   `json:"log_date"`
 	WeightKg          float64  `json:"weight_kg"`
+	HeightCm          *float64 `json:"height_cm,omitempty"`
 	BodyFatPercentage *float64 `json:"body_fat_percentage"`
 	WaistCm           *float64 `json:"waist_cm"`
 	ChestCm           *float64 `json:"chest_cm"`
@@ -158,6 +159,7 @@ func toBodyLogResponse(l *body.BodyLog) BodyLogResponse {
 		UserID:            l.UserID().String(),
 		LogDate:           l.LogDate(),
 		WeightKg:          l.Weight().Kg(),
+		HeightCm:          l.HeightCm(),
 		BodyFatPercentage: bf,
 		WaistCm:           vals.Waist,
 		ChestCm:           vals.Chest,

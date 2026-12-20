@@ -29,7 +29,7 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
       onClose={onClose}
       size="sm"
       headerIcon={
-        <div className="w-9 h-9 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] flex items-center justify-center text-[#EF4444]">
+        <div className="w-9 h-9 rounded-[10px] bg-[var(--status-err-bg)] border border-[var(--status-err)]/30 flex items-center justify-center text-[var(--status-err)]">
           <Trash2 className="w-4 h-4" />
         </div>
       }

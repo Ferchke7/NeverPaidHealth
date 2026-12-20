@@ -20,16 +20,50 @@ type WorkoutData struct {
 }
 
 type ExerciseLog struct {
-	ExerciseID   uuid.UUID
-	ExerciseName string
-	Sets         []SetLog
+	ExerciseID      uuid.UUID
+	ExerciseName    string
+	MeasurementType string
+	Sets            []SetLog
 }
 
 type SetLog struct {
 	SetNumber int
 	WeightKg  float64
 	Reps      int
+	SetType   string
 	Completed bool
+}
+
+func IsWarmupSet(setType string) bool {
+	return strings.EqualFold(strings.TrimSpace(setType), "warmup")
+}
+
+func IsCardioOrDurationExercise(exID uuid.UUID, exName, measurementType string) bool {
+	switch strings.ToLower(strings.TrimSpace(measurementType)) {
+	case "duration", "distance_duration", "cardio", "distance_time", "time", "time_distance", "time_only":
+		return true
+	case "weight_reps", "bodyweight_reps", "reps_only":
+		return false
+	}
+
+	idStr := exID.String()
+	if strings.HasPrefix(idStr, "91000000-0000-0000-0000-00000000000") || idStr == "80000000-0000-0000-0000-000000000001" {
+		return true
+	}
+
+	lower := strings.ToLower(strings.TrimSpace(exName))
+	cardioKeywords := []string{
+		"treadmill", "stationary cycling", "rowing machine", "jump rope", "incline walk",
+		"mobility & stretching", "stretching", "plank",
+		"беговая дорожка", "велотренажер", "гребной тренажер", "скакалка", "ходьба в горку",
+		"растяжка", "мобильность", "планка",
+	}
+	for _, kw := range cardioKeywords {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 type PRData struct {
@@ -152,6 +186,9 @@ func AnalyzeUserDataWithProgram(
 
 		var exSummaries []string
 		for _, ex := range w.Exercises {
+			if IsCardioOrDurationExercise(ex.ExerciseID, ex.ExerciseName, ex.MeasurementType) {
+				continue
+			}
 			group := detectMuscleGroup(ex.ExerciseName)
 			curr := muscleMap[group]
 			normKey := strings.ToLower(strings.TrimSpace(ex.ExerciseName))
@@ -164,7 +201,7 @@ func AnalyzeUserDataWithProgram(
 			var compSets int
 
 			for _, s := range ex.Sets {
-				if !s.Completed {
+				if !s.Completed || IsWarmupSet(s.SetType) {
 					continue
 				}
 				compSets++

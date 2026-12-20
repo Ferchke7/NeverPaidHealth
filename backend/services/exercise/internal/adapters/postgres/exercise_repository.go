@@ -62,7 +62,7 @@ func (r *ExerciseRepository) List(ctx context.Context, filter application.Exerci
 	}
 
 	if filter.SearchQuery != "" {
-		query += fmt.Sprintf(" AND LOWER(name) LIKE $%d", argIdx)
+		query += fmt.Sprintf(" AND (LOWER(name) LIKE $%d OR LOWER(COALESCE(name_i18n::text, '')) LIKE $%d)", argIdx, argIdx)
 		args = append(args, "%"+strings.ToLower(filter.SearchQuery)+"%")
 		argIdx++
 	}

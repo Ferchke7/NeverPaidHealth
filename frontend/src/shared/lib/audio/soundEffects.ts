@@ -478,10 +478,13 @@ export function playFocusChimeSound(
   activeAlarmTimeouts.push(endTimeout);
 }
 
-export function previewFocusAlarmPreset(preset: FocusAlarmPreset) {
+export function previewFocusAlarmPreset(
+  preset: FocusAlarmPreset,
+  options?: { ignoreMute?: boolean }
+) {
   playFocusChimeSound('complete', {
     preset,
     durationMs: 2600,
-    ignoreMute: true,
+    ignoreMute: options?.ignoreMute ?? false,
   });
 }

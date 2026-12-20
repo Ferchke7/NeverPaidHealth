@@ -4,20 +4,29 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/neverpaidhealth/backend/services/training/internal/domain/routine"
+	"github.com/neverpaidhealth/backend/services/training/migrations"
 )
 
-// InitRoutineSchema performs safe, idempotent maintenance on routines at startup:
-// deduplicating identical personal copies created by earlier client retries while keeping
-// the most recently updated exercise list and preserving any notes/workout history links.
+// InitRoutineSchema performs safe, idempotent schema setup and maintenance on routines/workouts at startup.
 func (r *TrainingRepository) InitRoutineSchema(ctx context.Context) {
 	if r.pool == nil {
 		return
 	}
+
+	if b1, err := fs.ReadFile(migrations.FS, "000001_create_training_tables.up.sql"); err == nil {
+		_, _ = r.pool.Exec(ctx, string(b1))
+	}
+	_, _ = r.pool.Exec(ctx, `ALTER TABLE routines ADD COLUMN IF NOT EXISTS sort_order INT NOT NULL DEFAULT 0`)
+	if b2, err := fs.ReadFile(migrations.FS, "000002_seed_library_routines.up.sql"); err == nil {
+		_, _ = r.pool.Exec(ctx, string(b2))
+	}
+
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return
@@ -124,23 +133,25 @@ func (r *TrainingRepository) ListByUserID(ctx context.Context, userID uuid.UUID)
 
 func (r *TrainingRepository) Save(ctx context.Context, rot *routine.Routine) error {
 	type ExJSONItem struct {
-		ExerciseID    uuid.UUID `json:"exercise_id"`
-		ExerciseName  string    `json:"exercise_name"`
-		OrderIndex    int       `json:"order_index"`
-		TargetSets    int       `json:"target_sets"`
-		TargetRepsMin *int      `json:"target_reps_min,omitempty"`
-		TargetRepsMax *int      `json:"target_reps_max,omitempty"`
+		ExerciseID      uuid.UUID `json:"exercise_id"`
+		ExerciseName    string    `json:"exercise_name"`
+		MeasurementType string    `json:"measurement_type,omitempty"`
+		OrderIndex      int       `json:"order_index"`
+		TargetSets      int       `json:"target_sets"`
+		TargetRepsMin   *int      `json:"target_reps_min,omitempty"`
+		TargetRepsMax   *int      `json:"target_reps_max,omitempty"`
 	}
 
 	var items []ExJSONItem
 	for _, ex := range rot.Exercises() {
 		items = append(items, ExJSONItem{
-			ExerciseID:    ex.ExerciseID(),
-			ExerciseName:  ex.ExerciseName(),
-			OrderIndex:    ex.OrderIndex(),
-			TargetSets:    ex.TargetSets(),
-			TargetRepsMin: ex.TargetRepsMin(),
-			TargetRepsMax: ex.TargetRepsMax(),
+			ExerciseID:      ex.ExerciseID(),
+			ExerciseName:    ex.ExerciseName(),
+			MeasurementType: ex.MeasurementType(),
+			OrderIndex:      ex.OrderIndex(),
+			TargetSets:      ex.TargetSets(),
+			TargetRepsMin:   ex.TargetRepsMin(),
+			TargetRepsMax:   ex.TargetRepsMax(),
 		})
 	}
 
@@ -190,12 +201,13 @@ func scanRoutine(row pgx.Row) (*routine.Routine, error) {
 	}
 
 	type ExJSONItem struct {
-		ExerciseID    uuid.UUID `json:"exercise_id"`
-		ExerciseName  string    `json:"exercise_name"`
-		OrderIndex    int       `json:"order_index"`
-		TargetSets    int       `json:"target_sets"`
-		TargetRepsMin *int      `json:"target_reps_min"`
-		TargetRepsMax *int      `json:"target_reps_max"`
+		ExerciseID      uuid.UUID `json:"exercise_id"`
+		ExerciseName    string    `json:"exercise_name"`
+		MeasurementType string    `json:"measurement_type"`
+		OrderIndex      int       `json:"order_index"`
+		TargetSets      int       `json:"target_sets"`
+		TargetRepsMin   *int      `json:"target_reps_min"`
+		TargetRepsMax   *int      `json:"target_reps_max"`
 	}
 
 	var items []ExJSONItem
@@ -205,6 +217,7 @@ func scanRoutine(row pgx.Row) (*routine.Routine, error) {
 	for _, it := range items {
 		re, _ := routine.NewRoutineExercise(it.ExerciseID, it.ExerciseName, it.OrderIndex, it.TargetSets, it.TargetRepsMin, it.TargetRepsMax)
 		if re != nil {
+			re.SetMeasurementType(it.MeasurementType)
 			exercises = append(exercises, re)
 		}
 	}

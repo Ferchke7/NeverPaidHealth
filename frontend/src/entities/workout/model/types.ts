@@ -9,6 +9,8 @@ export interface ActiveSet {
   rpe?: number;
   durationSeconds?: number;
   distanceKm?: number;
+  weightTouched?: boolean;
+  repsTouched?: boolean;
   completed: boolean;
 }
 
@@ -24,6 +26,7 @@ export interface ActiveExercise {
   exerciseId: string;
   exerciseName: string;
   measurementType: string;
+  equipment?: string;
   notes?: string;
   targetRepsMin?: number;
   targetRepsMax?: number;
@@ -52,9 +55,11 @@ export interface WorkoutHistoryItem {
   total_volume_kg?: number;
   completed_sets_count?: number;
   duration_seconds?: number;
+  synced_offline?: boolean;
   exercises: {
     exercise_id: string;
     exercise_name: string;
+    measurement_type?: string;
     notes?: string;
     order_index?: number;
     sets: {
@@ -63,8 +68,9 @@ export interface WorkoutHistoryItem {
       set_type: SetType;
       weight_kg: number;
       reps: number;
+      duration_seconds?: number;
+      distance_km?: number;
       completed: boolean;
     }[];
   }[];
 }
-

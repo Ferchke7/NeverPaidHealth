@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { invalidateTodoQueries } from '../../entities/todo/api/todoQueries.ts';
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -13,5 +14,20 @@ export const queryClient = new QueryClient({
 });
 
 export const QueryProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  useEffect(() => {
+    const handleTodoInvalidate = () => {
+      invalidateTodoQueries(queryClient);
+    };
+    const handleQueryClear = () => {
+      queryClient.clear();
+    };
+    window.addEventListener('np:todo-invalidate', handleTodoInvalidate);
+    window.addEventListener('np:query-clear', handleQueryClear);
+    return () => {
+      window.removeEventListener('np:todo-invalidate', handleTodoInvalidate);
+      window.removeEventListener('np:query-clear', handleQueryClear);
+    };
+  }, []);
+
   return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 };

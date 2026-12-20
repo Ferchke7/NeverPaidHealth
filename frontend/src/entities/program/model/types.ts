@@ -20,6 +20,7 @@ export interface ProgramDay {
 export interface Program {
   id: string;
   user_id?: string;
+  source_program_id?: string | null;
   name: string;
   description?: string;
   split_type: SplitType;

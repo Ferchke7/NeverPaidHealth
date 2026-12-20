@@ -5,7 +5,7 @@ type Reps struct {
 }
 
 func NewReps(val int) (Reps, error) {
-	if val < 1 || val > 200 {
+	if val < 0 || val > 10000 {
 		return Reps{}, ErrRepsOutOfRange
 	}
 	return Reps{value: val}, nil

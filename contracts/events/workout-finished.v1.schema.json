@@ -49,6 +49,7 @@
         "properties": {
           "exercise_id": { "type": "string", "format": "uuid" },
           "exercise_name": { "type": "string" },
+          "measurement_type": { "type": "string" },
           "sets": {
             "type": "array",
             "items": {
@@ -57,7 +58,8 @@
               "properties": {
                 "set_type": { "type": "string", "enum": ["normal", "warmup", "drop", "failure"] },
                 "weight_kg": { "type": "number" },
-                "reps": { "type": "integer" },
+                "reps": { "type": "integer", "minimum": 0, "maximum": 10000 },
+                "duration_seconds": { "type": ["integer", "null"] },
                 "rpe": { "type": ["number", "null"] },
                 "completed": { "type": "boolean" },
                 "calculated_e1rm_kg": { "type": ["number", "null"] }

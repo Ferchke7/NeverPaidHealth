@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/neverpaidhealth/backend/services/training/internal/application"
@@ -11,8 +12,11 @@ import (
 )
 
 type AddExerciseInput struct {
-	WorkoutID  uuid.UUID
-	ExerciseID uuid.UUID
+	WorkoutID       uuid.UUID
+	UserID          uuid.UUID
+	ExerciseID      uuid.UUID
+	ExerciseName    string
+	MeasurementType string
 }
 
 type AddExerciseHandler struct {
@@ -29,13 +33,37 @@ func (h *AddExerciseHandler) Handle(ctx context.Context, in AddExerciseInput) (*
 	if err != nil {
 		return nil, err
 	}
-
-	exRef, err := h.catalogACL.GetExercise(ctx, in.ExerciseID)
-	if err != nil {
-		return nil, fmt.Errorf("failed looking up exercise in catalog: %w", err)
+	if in.UserID != uuid.Nil && w.UserID() != in.UserID {
+		return nil, workout.ErrWorkoutNotFound
 	}
 
-	we, err := w.AddExercise(exRef.ID, exRef.Name, exRef.MeasurementType)
+	name := strings.TrimSpace(in.ExerciseName)
+	measType := strings.TrimSpace(in.MeasurementType)
+
+	if h.catalogACL != nil {
+		exRef, err := h.catalogACL.GetExercise(ctx, in.ExerciseID)
+		if err != nil {
+			if name == "" {
+				return nil, fmt.Errorf("failed looking up exercise in catalog: %w", err)
+			}
+		} else if exRef != nil {
+			if name == "" && exRef.Name != "" && !strings.EqualFold(exRef.Name, "Exercise") {
+				name = exRef.Name
+			}
+			if measType == "" && exRef.MeasurementType != "" {
+				// Only trust default "weight_reps" from a stub ACL if canonical lookup agrees
+				if exRef.MeasurementType != "weight_reps" || !strings.EqualFold(exRef.Name, "Exercise") {
+					measType = exRef.MeasurementType
+				}
+			}
+			if name == "" && exRef.Name != "" {
+				name = exRef.Name
+			}
+		}
+	}
+
+	resolvedName, resolvedMT := workout.ResolveExerciseMeta(in.ExerciseID, name, measType)
+	we, err := w.AddExercise(in.ExerciseID, resolvedName, resolvedMT)
 	if err != nil {
 		return nil, err
 	}
@@ -49,12 +77,14 @@ func (h *AddExerciseHandler) Handle(ctx context.Context, in AddExerciseInput) (*
 
 type LogSetInput struct {
 	WorkoutID       uuid.UUID
+	UserID          uuid.UUID
 	ExerciseID      uuid.UUID
 	SetType         string
 	WeightKg        float64
 	Reps            int
 	RPE             *float64
 	DurationSeconds *int
+	Completed       bool
 }
 
 type LogSetHandler struct {
@@ -70,8 +100,15 @@ func (h *LogSetHandler) Handle(ctx context.Context, in LogSetInput) (*workout.Wo
 	if err != nil {
 		return nil, err
 	}
+	if in.UserID != uuid.Nil && w.UserID() != in.UserID {
+		return nil, workout.ErrWorkoutNotFound
+	}
 
-	st, err := measure.NewSetType(in.SetType)
+	stType := in.SetType
+	if strings.TrimSpace(stType) == "" {
+		stType = "normal"
+	}
+	st, err := measure.NewSetType(stType)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +136,7 @@ func (h *LogSetHandler) Handle(ctx context.Context, in LogSetInput) (*workout.Wo
 		durVO = &d
 	}
 
-	set, err := w.LogSet(in.ExerciseID, st, weight, reps, rpeVO, durVO)
+	set, err := w.LogSet(in.ExerciseID, st, weight, reps, rpeVO, durVO, in.Completed)
 	if err != nil {
 		return nil, err
 	}

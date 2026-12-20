@@ -44,3 +44,24 @@ func TestRuleEngine_AnalyzeMealText_Multilingual(t *testing.T) {
 		t.Errorf("expected at least 2 items in English meal, got %d", len(resEn.Items))
 	}
 }
+
+func TestRuleEngine_AnalyzeMealText_UsesFoodBaseGrams_Plov300g(t *testing.T) {
+	engine := ai.NewRuleEngineProvider()
+	ctx := context.Background()
+
+	// Uzbek Plov has baseG=320g, calories=680 kcal.
+	// 300g Plov -> 680 * (300 / 320) = 637.5 -> 638 kcal (NOT 680 * 3.0 = 2040 kcal!).
+	res, err := engine.AnalyzeMealText(ctx, "300g plov", "en")
+	if err != nil {
+		t.Fatalf("unexpected error analyzing 300g plov: %v", err)
+	}
+	if len(res.Items) != 1 {
+		t.Fatalf("expected 1 item for 300g plov, got %d", len(res.Items))
+	}
+	if res.TotalCalories != 638 {
+		t.Errorf("expected 638 kcal for 300g plov (baseG=320g), got %d kcal", res.TotalCalories)
+	}
+	if res.Items[0].Portion != "300g" {
+		t.Errorf("expected portion '300g', got %q", res.Items[0].Portion)
+	}
+}

@@ -1,5 +1,6 @@
 import { SetType, WorkoutHistoryItem } from './types.ts';
 import { calculateE1RM } from '../../../shared/lib/units.ts';
+import { isStrengthMeasurementType } from './activeWorkoutStore.ts';
 
 export interface HistoricalSetRecord {
   workoutId: string;
@@ -7,11 +8,13 @@ export interface HistoricalSetRecord {
   date: string; // ISO date string
   setNumber: number; // 1-based index (1, 2, 3...)
   setType: SetType;
+  measurementType?: string;
   weightKg: number;
   reps: number;
   e1rmKg: number;
   volumeKg: number;
   durationSeconds?: number;
+  distanceKm?: number;
   isCurrentWorkout?: boolean;
 }
 
@@ -70,7 +73,7 @@ export function canonicalExerciseKey(name?: string): string {
 
 /**
  * Extracts all historical completed sets for a given exercise from the workout history.
- * Matches across all programs by exercise ID, normalized name, or canonical exercise alias.
+ * Supports weight_reps, bodyweight_reps (0 kg valid!), distance_duration, and duration.
  */
 export function extractExerciseHistory(
   workouts: WorkoutHistoryItem[] | undefined,
@@ -94,17 +97,65 @@ export function extractExerciseHistory(
         );
 
         if (idMatches || nameMatches || canonicalMatches) {
+          const mType = ex.measurement_type || 'weight_reps';
+          const isStrength = isStrengthMeasurementType(mType);
+
           if (Array.isArray(ex.sets)) {
             for (const s of ex.sets) {
-              // Only consider completed sets with non-zero performance
               if (!s.completed && s.completed !== undefined) continue;
 
               const weight = Number(s.weight_kg ?? 0);
               const reps = Number(s.reps ?? 0);
+              const durSec = Number(s.duration_seconds ?? 0);
+              const distKm =
+                mType === 'distance_duration'
+                  ? Number(s.distance_km ?? s.weight_kg ?? 0)
+                  : undefined;
+
+              if (mType === 'duration') {
+                const effDur = durSec > 0 ? durSec : reps;
+                if (effDur <= 0) continue;
+                records.push({
+                  workoutId: w.id,
+                  workoutName: w.name || 'Workout',
+                  date: w.started_at,
+                  setNumber: s.set_number || 1,
+                  setType: s.set_type || 'normal',
+                  measurementType: mType,
+                  weightKg: 0,
+                  reps: 0,
+                  durationSeconds: effDur,
+                  e1rmKg: 0,
+                  volumeKg: 0,
+                });
+                continue;
+              }
+
+              if (mType === 'distance_duration') {
+                const effDist = distKm ?? 0;
+                const effDur = durSec > 0 ? durSec : reps * 60;
+                if (effDist <= 0 && effDur <= 0) continue;
+                records.push({
+                  workoutId: w.id,
+                  workoutName: w.name || 'Workout',
+                  date: w.started_at,
+                  setNumber: s.set_number || 1,
+                  setType: s.set_type || 'normal',
+                  measurementType: mType,
+                  weightKg: effDist,
+                  reps: Math.round(effDur / 60),
+                  distanceKm: effDist,
+                  durationSeconds: effDur,
+                  e1rmKg: 0,
+                  volumeKg: 0,
+                });
+                continue;
+              }
+
               if (weight <= 0 && reps <= 0) continue;
 
-              const e1rm = calculateE1RM(weight, reps) ?? (weight > 0 ? weight : 0);
-              const volume = weight * reps;
+              const e1rm = isStrength ? calculateE1RM(weight, reps) ?? (weight > 0 ? weight : 0) : 0;
+              const volume = isStrength ? weight * reps : 0;
 
               records.push({
                 workoutId: w.id,
@@ -112,6 +163,7 @@ export function extractExerciseHistory(
                 date: w.started_at,
                 setNumber: s.set_number || 1,
                 setType: s.set_type || 'normal',
+                measurementType: mType,
                 weightKg: weight,
                 reps: reps,
                 e1rmKg: Math.round(e1rm * 10) / 10,
@@ -142,7 +194,6 @@ export function getLast3RecentForSet(
   const sortByDateDesc = (a: HistoricalSetRecord, b: HistoricalSetRecord) =>
     new Date(b.date).getTime() - new Date(a.date).getTime();
 
-  // 1. Search for this exact set number in recent sessions
   const exactSet = allRecords.filter((r) => r.setNumber === setNumber).sort(sortByDateDesc);
 
   const result: HistoricalSetRecord[] = [];
@@ -157,7 +208,6 @@ export function getLast3RecentForSet(
     }
   }
 
-  // 2. If fewer than 3 records found for this exact set number, pull other sets of this exercise
   if (result.length < 3) {
     const allSorted = [...allRecords].sort(sortByDateDesc);
     for (const r of allSorted) {
@@ -175,7 +225,8 @@ export function getLast3RecentForSet(
 
 /**
  * Returns the top 3 best performances for a specific set number.
- * Sorts primarily by calculated 1RM (or weight if bodyweight), then reps, then recency.
+ * Excludes warmup sets from PR ranking unless only warmups exist.
+ * Sorts by e1RM (weighted), reps (bodyweight 0kg), distance (cardio), or duration (plank).
  */
 export function getTop3BestForSet(
   allRecords: HistoricalSetRecord[],
@@ -185,12 +236,19 @@ export function getTop3BestForSet(
     return { topRecords: [], totalForSet: 0, isFallback: false };
   }
 
-  // 1. Filter by exact set number
-  const exactSetRecords = allRecords.filter((r) => r.setNumber === setNumber);
+  const nonWarmupAll = allRecords.filter((r) => r.setType !== 'warmup');
+  const pool = nonWarmupAll.length > 0 ? nonWarmupAll : allRecords;
+
+  const exactSetRecords = pool.filter((r) => r.setNumber === setNumber);
   const totalForSet = exactSetRecords.length;
 
   const scoreRecord = (r: HistoricalSetRecord) => {
-    // If weighted, e1rm is primary score; if bodyweight (0kg), reps is primary score
+    if (r.measurementType === 'duration') {
+      return r.durationSeconds || r.reps || 0;
+    }
+    if (r.measurementType === 'distance_duration') {
+      return (r.distanceKm ?? r.weightKg ?? 0) * 10000 + (r.durationSeconds || 0);
+    }
     return r.weightKg > 0 ? r.e1rmKg * 1000 + r.reps : r.reps;
   };
 
@@ -204,12 +262,11 @@ export function getTop3BestForSet(
 
   const sortedExact = [...exactSetRecords].sort(sortFn);
 
-  // Deduplicate identical performances from the same workout
   const uniqueExact: HistoricalSetRecord[] = [];
   const seenWorkouts = new Set<string>();
 
   for (const r of sortedExact) {
-    const key = `${r.workoutId}-${r.weightKg}-${r.reps}`;
+    const key = `${r.workoutId}-${r.weightKg}-${r.reps}-${r.durationSeconds ?? 0}`;
     if (!seenWorkouts.has(key)) {
       seenWorkouts.add(key);
       uniqueExact.push(r);
@@ -221,14 +278,12 @@ export function getTop3BestForSet(
     return { topRecords: uniqueExact, totalForSet, isFallback: false };
   }
 
-  // Fallback: If no records exist for this exact set number (e.g. user added Set #5 for the first time),
-  // return top sets for this exercise overall so the user still has valuable reference records
-  const sortedAll = [...allRecords].sort(sortFn);
+  const sortedAll = [...pool].sort(sortFn);
   const fallbackList: HistoricalSetRecord[] = [];
   const seenAll = new Set<string>();
 
   for (const r of sortedAll) {
-    const key = `${r.workoutId}-${r.weightKg}-${r.reps}`;
+    const key = `${r.workoutId}-${r.weightKg}-${r.reps}-${r.durationSeconds ?? 0}`;
     if (!seenAll.has(key)) {
       seenAll.add(key);
       fallbackList.push(r);
@@ -257,18 +312,24 @@ export function getAllTimeExercisePR(records: HistoricalSetRecord[]): {
     return { best1RMKg: 0, bestWeightKg: 0, bestReps: 0, totalSets: 0, bestRecord: null };
   }
 
+  const working = records.filter((r) => r.setType !== 'warmup');
+  const source = working.length > 0 ? working : records;
+
   let best1RMKg = 0;
   let bestWeightKg = 0;
+  let bestWeightReps = 0;
   let bestReps = 0;
   let bestRecord: HistoricalSetRecord | null = null;
 
-  for (const r of records) {
+  for (const r of source) {
     if (r.e1rmKg > best1RMKg) {
       best1RMKg = r.e1rmKg;
       bestRecord = r;
     }
-    if (r.weightKg > bestWeightKg) {
+    if (r.weightKg > bestWeightKg || (r.weightKg === bestWeightKg && r.reps > bestWeightReps)) {
       bestWeightKg = r.weightKg;
+      bestWeightReps = r.reps;
+      if (!bestRecord) bestRecord = r;
     }
     if (r.reps > bestReps) {
       bestReps = r.reps;

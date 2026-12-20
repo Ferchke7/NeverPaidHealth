@@ -28,15 +28,15 @@ export const Card: React.FC<CardProps> = ({
   };
 
   const surfaceStyles: Record<NonNullable<CardProps['variant']>, string> = {
-    default: 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[22px] royal-card-shadow',
-    flat: 'bg-[var(--bg-well)] border border-[var(--border-subtle)] rounded-[20px] shadow-none',
+    default: 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[20px] shadow-none',
+    flat: 'bg-[var(--bg-well)] border border-[var(--border-subtle)] rounded-[16px] shadow-none',
     bordered: 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[20px] shadow-none',
-    glow: 'bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[22px] shadow-[0_12px_30px_rgba(124,58,237,0.12)]',
+    glow: 'bg-[var(--bg-surface)] border border-[var(--accent-primary)] rounded-[20px] shadow-none',
   };
 
   const extraStyles = [
     surfaceStyles[variant],
-    isHoverable ? 'hover:border-[var(--border-strong)] hover:shadow-[0_14px_32px_rgba(27,5,82,0.09)] transition-all cursor-pointer' : '',
+    isHoverable ? 'hover:border-[var(--border-strong)] transition-colors cursor-pointer' : '',
     className,
   ]
     .filter(Boolean)
@@ -98,7 +98,7 @@ export const CardFooter: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({
   ...props
 }) => (
   <HeroCard.Footer
-    className={`justify-between pt-3 border-t border-[#ECEAF6] gap-2 ${className}`}
+    className={`justify-between pt-3 border-t border-[var(--border-subtle)] gap-2 ${className}`}
     {...props}
   >
     {children}
@@ -131,13 +131,13 @@ export const Badge: React.FC<BadgeProps> = ({
   };
 
   const badgeStyles: Record<NonNullable<BadgeProps['variant']>, string> = {
-    brand: 'bg-[#EDE9FE] text-[#6D28D9] border border-[#DDD6FE]',
-    neutral: 'bg-[#F4F3FA] text-[#5A5575] border border-[#ECEAF6]',
-    accent: 'bg-[#EDE9FE] text-[#7C3AED] border border-[#DDD6FE]',
-    warning: 'bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A]',
-    danger: 'bg-[#FFF1F2] text-[#E11D48] border border-[#FECDD3]',
-    success: 'bg-[#DCFCE7] text-[#15803D] border border-[#A7F3D0]',
-    info: 'bg-[#E0F2FE] text-[#0284C7] border border-[#BAE6FD]',
+    brand: 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-transparent',
+    neutral: 'bg-[var(--bg-well)] text-[var(--text-secondary)] border border-[var(--border-subtle)]',
+    accent: 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-transparent',
+    warning: 'bg-[var(--status-warn-bg)] text-[var(--status-warn)] border border-transparent',
+    danger: 'bg-[var(--status-err-bg)] text-[var(--status-err)] border border-transparent',
+    success: 'bg-[var(--status-ok-bg)] text-[var(--status-ok)] border border-transparent',
+    info: 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-transparent',
   };
 
   return (
@@ -146,7 +146,7 @@ export const Badge: React.FC<BadgeProps> = ({
       variant="soft"
       color={colorMap[variant]}
       size={size}
-      className={`font-semibold whitespace-nowrap rounded-[10px] ${badgeStyles[variant]} ${className}`}
+      className={`font-semibold whitespace-nowrap rounded-[9px] ${badgeStyles[variant]} ${className}`}
     >
       <HeroChip.Label>{children}</HeroChip.Label>
     </HeroChip.Root>
@@ -194,17 +194,17 @@ export const Chip: React.FC<ChipProps> = ({
   const chipColorClass =
     color === 'primary' || color === 'secondary'
       ? variant === 'solid'
-        ? 'bg-[#7C3AED] text-white border border-transparent'
-        : 'bg-[#EDE9FE] text-[#6D28D9] border border-[#DDD6FE]'
+        ? 'bg-[var(--cta-bg)] text-[var(--cta-fg)] border border-transparent'
+        : 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-transparent'
       : color === 'success'
         ? variant === 'solid'
-          ? 'bg-[#10B981] text-white border border-transparent'
-          : 'bg-[#DCFCE7] text-[#15803D] border border-[#A7F3D0]'
+          ? 'bg-[var(--status-ok)] text-[var(--bg-canvas)] border border-transparent'
+          : 'bg-[var(--status-ok-bg)] text-[var(--status-ok)] border border-transparent'
         : color === 'danger'
-          ? 'bg-[#FFF1F2] text-[#E11D48] border border-[#FECDD3]'
+          ? 'bg-[var(--status-err-bg)] text-[var(--status-err)] border border-transparent'
           : color === 'warning'
-            ? 'bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A]'
-            : 'bg-[#F4F3FA] text-[#5A5575] border border-[#ECEAF6]';
+            ? 'bg-[var(--status-warn-bg)] text-[var(--status-warn)] border border-transparent'
+            : 'bg-[var(--bg-well)] text-[var(--text-secondary)] border border-[var(--border-subtle)]';
 
   return (
     <HeroChip.Root
@@ -212,7 +212,7 @@ export const Chip: React.FC<ChipProps> = ({
       variant={heroVariantMap[variant]}
       color={heroColorMap[color]}
       size={size}
-      className={`gap-1 rounded-[10px] font-semibold ${chipColorClass} ${className}`}
+      className={`gap-1 rounded-[9px] font-semibold ${chipColorClass} ${className}`}
     >
       <HeroChip.Label>{children}</HeroChip.Label>
       {onClose && (
